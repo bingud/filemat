@@ -1,5 +1,6 @@
 package org.filemat.server.common.util
 
+import org.filemat.server.config.platform.WindowsNative
 import org.filemat.server.testutil.setReadOnly
 import org.filemat.server.testutil.withFileOpen
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,6 +30,25 @@ class FileErrorsTest {
         assertFalse(FileErrors.isInUse(NoSuchFileException("a")))
         assertFalse(FileErrors.isInUse(IllegalStateException("a")))
         assertFalse(FileErrors.isInUse(FileSystemException("a", null, "Some other reason")))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a write refused by Windows is a denied write`() {
+        // What FileChannel throws for a write that Controlled folder access refuses, in the system's language
+        val message = WindowsNative.errorMessage(5)?.trim()
+        assertTrue(message != null)
+
+        assertTrue(FileErrors.isWriteDenied(IOException(message)))
+        assertFalse(FileErrors.isWriteDenied(AccessDeniedException("a")))
+        assertFalse(FileErrors.isWriteDenied(IOException("Some other reason")))
+        assertFalse(FileErrors.isWriteDenied(FileErrors.lockViolation(tempDir)))
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `writes are never taken as denied on Linux`() {
+        assertFalse(FileErrors.isWriteDenied(IOException("Permission denied")))
     }
 
     @Test
@@ -201,5 +221,60 @@ class FileErrorsTest {
 
         assertTrue(result.hasError)
         assertEquals("2 items could not be deleted.", result.error)
+    }
+
+    @Test
+    fun `a file the system refuses reports the permission message`() {
+        val single = FileFailures().apply { add(FileFailure.COPY_DENIED) }.toResult<Unit>(failedItemsSummary(1, "copied"), isSingleFile = true)
+        assertTrue(single.rejected)
+        assertEquals("Missing permission to copy file.", single.error)
+
+        // Last, where the web finds it to add the Windows hint
+        val folder = FileFailures().apply {
+            add(FileFailure.DELETE_DENIED)
+            add(FileFailure.READ_ONLY)
+        }.toResult<Unit>(failedItemsSummary(2, "deleted"))
+        assertEquals("2 items could not be deleted. Read-only files were left in place. Missing permission to delete file.", folder.error)
+    }
+
+    @Test
+    fun `access denied is found when suppressed`() {
+        val wrapped = java.io.IOException("x").apply { addSuppressed(AccessDeniedException("a")) }
+        assertTrue(FileErrors.isAccessDenied(AccessDeniedException("a")))
+        assertTrue(FileErrors.isAccessDenied(wrapped))
+        assertFalse(FileErrors.isAccessDenied(java.io.IOException("x")))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `not found for a new file in a folder that exists is a blocked create`() {
+        val target = tempDir.resolve("new.txt")
+        val existing = Files.writeString(tempDir.resolve("a.txt"), "x")
+
+        // What Controlled folder access gives for a new file or folder
+        assertTrue(FileErrors.isCreateBlocked(NoSuchFileException(target.toString()), target))
+        assertTrue(FileErrors.isCreateBlocked(NoSuchFileException(target.toString())))
+        assertTrue(FileErrors.isCopyBlocked(NoSuchFileException(existing.toString(), target.toString(), null), existing, target))
+
+        // A folder that is really missing, a source that is gone, a file that exists, or another error
+        val inMissingFolder = tempDir.resolve("missing").resolve("new.txt")
+        assertFalse(FileErrors.isCreateBlocked(NoSuchFileException(inMissingFolder.toString()), inMissingFolder))
+        assertFalse(FileErrors.isCopyBlocked(NoSuchFileException("gone"), tempDir.resolve("gone.txt"), target))
+        assertFalse(FileErrors.isCreateBlocked(NoSuchFileException(existing.toString()), existing))
+        assertFalse(FileErrors.isCreateBlocked(AccessDeniedException(target.toString()), target))
+        assertFalse(FileErrors.isCreateBlocked(NoSuchFileException(null as String?)))
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun `a create is never taken as blocked on other systems`() {
+        val target = tempDir.resolve("new.txt")
+        assertFalse(FileErrors.isCreateBlocked(NoSuchFileException(target.toString()), target))
+    }
+
+    @Test
+    fun `the summary counts items in the singular and plural`() {
+        assertEquals("1 item could not be copied.", failedItemsSummary(1, "copied"))
+        assertEquals("3 items could not be deleted.", failedItemsSummary(3, "deleted"))
     }
 }

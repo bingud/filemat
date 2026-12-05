@@ -11,21 +11,32 @@ import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.module.sharedFile.resolveSharedFilePath
 import org.filemat.server.testutil.directoryLinkOrSkip
+import org.filemat.server.testutil.junctionOrSkip
 import org.filemat.server.testutil.setReadOnly
 import org.filemat.server.testutil.symlinkOrSkip
 import org.filemat.server.testutil.withFileLocked
+import org.filemat.server.testutil.withReadDenied
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.function.ThrowingSupplier
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.filemat.server.module.file.service.LockType
+import java.io.IOException
+import java.nio.file.attribute.FileTime
+import java.nio.file.StandardOpenOption
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -41,10 +52,11 @@ class FileContentServiceTest {
     private val user = mockk<Principal>(relaxed = true)
     private val readable = mutableSetOf<Path>()
     private val filesystemService = mockk<FilesystemService>(relaxed = true)
+    private val fileLockService = FileLockService()
 
     private val service = FileContentService(
         fileService = fileService,
-        fileLockService = FileLockService(),
+        fileLockService = fileLockService,
         filesystemService = filesystemService,
         logService = mockk(relaxed = true),
         state = state,
@@ -78,6 +90,46 @@ class FileContentServiceTest {
     }
 
     @Test
+    fun `a range past the end of a file that got shorter is refused and the file is closed`() {
+        state.app.followSymlinks = false
+        val folder = Files.createDirectory(tempDir.resolve("shrunk"))
+        val file = Files.writeString(folder.resolve("a.txt"), "short")
+        allow(file)
+
+        val result = service.getFileContent(user, FilePath.ofAlreadyNormalized(file), range = 100L..199L)
+
+        assertTrue(result.rejected)
+        assertEquals(FileContentService.RANGE_PAST_END, result.error)
+        // On Windows a folder can't be deleted while a file in it is still open
+        Files.delete(file)
+        Files.delete(folder)
+    }
+
+    @Test
+    fun `an open download doesn't hold up an edit of the file, which then fails the download`() {
+        state.app.followSymlinks = false
+        val file = Files.write(tempDir.resolve("big.bin"), ByteArray(12 * 1024 * 1024) { 1 })
+        allow(file)
+
+        val result = service.getFileContent(user, FilePath.ofAlreadyNormalized(file))
+        result.value.use { download ->
+            download.readNBytes(1024)
+
+            // The edit gets its lock at once, while the download is still open
+            val lock = fileLockService.getLock(file, LockType.WRITE)
+            assertTrue(lock.successful)
+            try {
+                FileChannel.open(file, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(ByteArray(16) { 2 }), 0) }
+                Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 10_000))
+            } finally {
+                lock.unlock()
+            }
+
+            assertThrows(IOException::class.java) { download.readAllBytes() }
+        }
+    }
+
+    @Test
     fun `file content of a folder is not found`() {
         state.app.followSymlinks = false
         val folder = Files.createDirectory(tempDir.resolve("folder"))
@@ -97,6 +149,24 @@ class FileContentServiceTest {
         val entries = zipEntries(folder)
 
         assertEquals("hello", entries["folder/a.txt"])
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `a named pipe is left out of a zip instead of blocking it`() {
+        state.app.followSymlinks = false
+        val folder = Files.createDirectory(tempDir.resolve("folder"))
+        val file = Files.writeString(folder.resolve("a.txt"), "hello")
+        val fifo = folder.resolve("pipe")
+        assertEquals(0, ProcessBuilder("mkfifo", fifo.toString()).start().waitFor())
+        allow(folder)
+        allow(file)
+        allow(fifo)
+
+        val entries: Map<String, String> = assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), ThrowingSupplier { zipEntries(folder) })
+
+        assertEquals("hello", entries["folder/a.txt"])
+        assertFalse(entries.containsKey("folder/pipe"))
     }
 
     @Test
@@ -319,6 +389,57 @@ class FileContentServiceTest {
         assertTrue(entries.keys.any { it.replace('\\', '/').endsWith("hello.txt") })
     }
 
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a zip with links not followed leaves out a junction`() {
+        state.app.followSymlinks = false
+
+        val allowed = Files.createDirectory(tempDir.resolve("allowed"))
+        val denied = Files.createDirectory(tempDir.resolve("denied"))
+        val visible = Files.writeString(allowed.resolve("visible.txt"), "ok")
+        Files.writeString(denied.resolve("secret.txt"), "DENIED SECRET PAYLOAD")
+        val junction = allowed.resolve("j")
+        junctionOrSkip(junction, denied)
+
+        allow(allowed)
+        allow(visible)
+        // Readable by the path under the junction, as a check by path would see it
+        readable.add(junction)
+        readable.add(junction.resolve("secret.txt"))
+
+        val entries = zipEntries(allowed)
+
+        assertEquals("ok", entries["allowed/visible.txt"])
+        assertFalse(entries.values.any { it.contains("DENIED SECRET PAYLOAD") }, "${entries.keys}")
+        assertFalse(entries.keys.any { it.startsWith("allowed/j/") }, "${entries.keys}")
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a zip with links followed checks a junction's children where they really are`() {
+        state.app.followSymlinks = true
+
+        val allowed = Files.createDirectory(tempDir.resolve("allowed"))
+        val denied = Files.createDirectory(tempDir.resolve("denied"))
+        val other = Files.createDirectory(tempDir.resolve("other"))
+        Files.writeString(denied.resolve("secret.txt"), "DENIED SECRET PAYLOAD")
+        val shared = Files.writeString(other.resolve("shared.txt"), "from-other")
+        val toDenied = allowed.resolve("to-denied")
+        junctionOrSkip(toDenied, denied)
+        junctionOrSkip(allowed.resolve("to-other"), other)
+
+        allow(allowed)
+        allow(other)
+        allow(shared)
+        readable.add(toDenied)
+        readable.add(toDenied.resolve("secret.txt"))
+
+        val entries = zipEntries(allowed)
+
+        assertEquals("from-other", entries["allowed/to-other/shared.txt"])
+        assertFalse(entries.values.any { it.contains("DENIED SECRET PAYLOAD") }, "${entries.keys}")
+    }
+
     private fun mockShareResolve(shareRoot: Path) {
         every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
             val path = invocation.args[0] as FilePath
@@ -346,6 +467,41 @@ class FileContentServiceTest {
                 )
             }
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a file that Windows denies the account says so when read or edited`() {
+        state.app.followSymlinks = false
+        val file = Files.writeString(tempDir.resolve("denied.txt"), "secret")
+        allow(file)
+
+        withReadDenied(file) {
+            val read = service.getFileContent(user, FilePath.ofAlreadyNormalized(file))
+            assertTrue(read.isForbidden)
+            assertEquals("Missing permission to read file.", read.error)
+
+            val edited = edit(file, "new")
+            assertTrue(edited.isForbidden)
+            assertEquals("Missing permission to edit file.", edited.error)
+        }
+
+        assertEquals("secret", Files.readString(file))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a zip leaves out a file that Windows denies the account`() {
+        state.app.followSymlinks = false
+        val folder = Files.createDirectory(tempDir.resolve("folder"))
+        val file = Files.writeString(folder.resolve("a.txt"), "hello")
+        val denied = Files.writeString(folder.resolve("denied.txt"), "secret")
+        listOf(folder, file, denied).forEach { allow(it) }
+
+        val entries = withReadDenied(denied) { zipEntries(folder) }
+
+        assertEquals("hello", entries["folder/a.txt"])
+        assertFalse(entries.keys.any { it.endsWith("denied.txt") }, "${entries.keys}")
     }
 
     private fun allow(path: Path) {
@@ -455,5 +611,21 @@ class FileContentServiceTest {
         assertTrue(result.isConflict, "Got $result")
         assertEquals("File is in use.", result.error)
         assertEquals("old", Files.readString(file))
+    }
+
+    @Test
+    fun `creating a folder at a root path is refused, not a crash`() {
+        val result = service.createFolder(user, FilePath.ofAlreadyNormalized(tempDir.toRealPath().root))
+
+        assertTrue(result.rejected)
+        assertEquals("A folder can't be created here.", result.error)
+    }
+
+    @Test
+    fun `creating a file at a root path is refused, not a crash`() {
+        val result = service.createBlankFile(user, FilePath.ofAlreadyNormalized(tempDir.toRealPath().root))
+
+        assertTrue(result.rejected)
+        assertEquals("A file can't be created here.", result.error)
     }
 }

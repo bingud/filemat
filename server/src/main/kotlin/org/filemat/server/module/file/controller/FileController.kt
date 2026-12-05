@@ -17,6 +17,7 @@ import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.file.model.FullFileMetadata
 import org.filemat.server.module.file.service.file.FileService
+import org.filemat.server.module.file.service.file.component.FileContentService
 import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.module.file.service.FileLockService
 import org.filemat.server.module.file.service.LockType
@@ -153,6 +154,7 @@ class FileController(
                 if (it.hasError) return internal(it.error)
                 if (it.notFound) return bad("This file does not exist.")
                 if (it.isConflict) return conflict(it.error, "in-use")
+                if (it.isForbidden) return forbidden(it.error)
                 if (it.rejected) return bad(it.error)
 
                 val result = it.value
@@ -182,6 +184,25 @@ class FileController(
         return ok(serialized)
     }
 
+    /**
+     * The shares whose file is gone, which `/all-shared` can't list
+     */
+    @PostMapping("/missing-shares")
+    fun getMissingSharesMapping(
+        request: HttpServletRequest,
+        @RequestParam("getAll") rawGetAll: String
+    ): ResponseEntity<String> {
+        val principal = request.getPrincipal()!!
+        val getAll = rawGetAll.toBooleanStrictOrNull() ?: return bad("Parameter 'getAll' is invalid (should be true or false).")
+
+        val result = fileService.getMissingSharedFiles(principal, getAll, UserAction.GET_FILE_SHARES).let {
+            if (it.hasError) return internal(it.error, "")
+            if (it.rejected) return bad(it.error)
+            it.value
+        }
+        return ok(JsonNonNull.encodeToString(result))
+    }
+
     @PostMapping("/all-permitted")
     fun getAllPermittedFilesMapping(
         request: HttpServletRequest,
@@ -209,6 +230,8 @@ class FileController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return rateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the path is looked at, so the answer doesn't tell whether it exists
+        if (shareToken == null && principal == null) return unauthenticated("Unauthenticated", "")
         val path = FilePath.of(rawPath)
 
         val resolvedPath = fileService.resolvePathWithOptionalShare(path, shareToken).let {
@@ -226,6 +249,7 @@ class FileController(
                 ignorePermissions = shareToken != null,
             ).let {
                 if (it.notFound) return@tryWithLock notFound()
+                if (it.isForbidden) return@tryWithLock forbidden(it.error)
                 if (it.hasError) return@tryWithLock internal(it.error, "")
                 if (it.isNotSuccessful) return@tryWithLock bad(it.error, "")
                 return@tryWithLock ok(it.value.modifiedDate.toString())
@@ -286,14 +310,13 @@ class FileController(
             ?: return bad("Invalid list of file paths to move.", "validation")
         val newParentPath = FilePath.of(rawNewParent)
 
-        fileService.moveMultipleFiles(user = user, paths, newParentPath).let { it: Result<List<FilePath>> ->
+        fileService.moveMultipleFiles(user = user, paths, newParentPath).let {
             if (it.notFound) return notFound()
             if (it.rejected) return bad(it.error, "")
             if (it.hasError) return internal(it.error, "")
 
-            val movedFiles = it.value
-            val serialized = Json.encodeToString(movedFiles.map { PathPolicy.toApiString(it.originalInputPath) })
-            return ok(serialized)
+            // The moved paths as given, and each failed one with why, like delete-list
+            return ok(Json.encodeToString(it.value))
         }
     }
 
@@ -343,15 +366,24 @@ class FileController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return streamRateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the path is looked at, so the answer doesn't tell whether it exists
+        if (shareToken == null && principal == null) return streamUnauthenticated("Unauthenticated")
         val path = FilePath.of(rawPath)
         val rawRangeHeader: String? = request.getHeader("Range")
 
         val canonicalPath = fileService.resolvePathWithOptionalShare(path, shareToken = shareToken).let {
             if (it.notFound) return streamNotFound()
+            // An expired share password login
+            if (it.rejected) return streamBad(it.error, "")
             if (it.isNotSuccessful) {
                 return streamInternal(it.error, "")
             }
             it.value
+        }
+        // Access is checked before the file is read at all
+        fileService.isAllowedToAccessFile(principal, canonicalPath, ignorePermissions = shareToken != null).let {
+            if (it.hasError) return streamInternal(it.error, "")
+            if (it.isNotSuccessful) return streamBad(it.error, "")
         }
         val fileSize = filesystemService.getSize(canonicalPath).let {
             if (it.notFound) return streamBad("This file was not found.", "")
@@ -378,12 +410,18 @@ class FileController(
             ignorePermissions = shareToken != null
         ).let {
             if (it.notFound) return streamBad("This file was not found.", "")
+            if (it.isForbidden) return streamForbidden(it.error)
+            if (it.rejected && it.error == FileContentService.RANGE_PAST_END) {
+                return streamResponse(it.error, HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE.value())
+            }
             if (it.rejected) return streamBad(it.error, "")
             if (it.isNotSuccessful) return streamInternal(it.error, "")
             BufferedInputStream(it.value)
         }
 
-        val filename = path.filename
+        // A single-file share is requested as `/`, which has no name, so the shared file's own name is used
+        val namedPath = if (path.path.fileName == null) canonicalPath else path
+        val filename = namedPath.filename
 
         // Get mimetype from either byte stream or filename extension
         val mimeType = if (range == null) {
@@ -397,7 +435,8 @@ class FileController(
             // Reset to the beginning after reading
             inputStream.reset()
             type
-        } else tika.detect(path.pathString)
+        } else tika.detect(namedPath.pathString)
+        val servedType = if (download) mimeType else inlineSafeMimeType(mimeType)
 
         // Add byte stream to response
         val responseBody = StreamingResponseBody { outputStream ->
@@ -420,6 +459,8 @@ class FileController(
             set(HttpHeaders.ACCEPT_RANGES, "bytes")
             set(HttpHeaders.CACHE_CONTROL, "private, no-store")
             set(HttpHeaders.CONTENT_DISPOSITION, "$disposition; filename*=UTF-8''$encodedFilename")
+            // The browser must not guess a type that runs scripts from the bytes
+            set("X-Content-Type-Options", "nosniff")
 
             if (range != null) {
                 set(HttpHeaders.CONTENT_RANGE, "bytes ${range.first}-${range.last}/${fileSize}")
@@ -432,7 +473,7 @@ class FileController(
         val response = if (range == null) ResponseEntity.ok() else ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
         return response
             .headers(headers)
-            .contentType(MediaType.parseMediaType(mimeType))
+            .contentType(MediaType.parseMediaType(servedType))
             .body(responseBody)
     }
 
@@ -508,3 +549,19 @@ private fun isOpenEndedByteRange(rangeHeader: String): Boolean {
 
 
 
+
+/**
+ * Types a browser runs scripts in when it opens them (HTML, XML with XHTML or XSLT inside, SVG).
+ * Opened inline from the app's own origin, such a file could act as the user who opened it.
+ */
+private val scriptCapableTypes = setOf("text/html", "application/xhtml+xml", "text/xml", "application/xml", "text/xsl", "image/svg+xml")
+
+/**
+ * The type to serve a file inline as: [mimeType], or `text/plain` for a type that can run scripts (see [scriptCapableTypes]),
+ * so the raw text shows instead of a page. Downloads keep their type.
+ */
+internal fun inlineSafeMimeType(mimeType: String): String {
+    val base = mimeType.substringBefore(';').trim().lowercase()
+    val isScriptCapable = base in scriptCapableTypes || base.endsWith("+xml")
+    return if (isScriptCapable) "text/plain;charset=UTF-8" else mimeType
+}

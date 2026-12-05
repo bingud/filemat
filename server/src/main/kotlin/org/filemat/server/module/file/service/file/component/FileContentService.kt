@@ -5,6 +5,7 @@ import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.model.toResult
+import org.filemat.server.common.util.ChangeDetectingInputStream
 import org.filemat.server.common.util.FileErrors
 import org.filemat.server.common.util.StringUtils
 import org.filemat.server.common.util.isAlreadyWalked
@@ -32,6 +33,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -72,25 +74,40 @@ class FileContentService(
             if (it.isNotSuccessful) return it.cast()
         }
 
-        // OneDrive placeholders are downloaded by reading them (Q42)
+        // OneDrive placeholders are downloaded by reading them
         if (!LinkInspector.isRegularFile(canonicalPath.path)) return Result.notFound()
 
         val lock = fileLockService.getLock(canonicalPath.path, LockType.READ)
         if (!lock.successful) return Result.reject("This file is currently being modified.")
 
         try {
+            val size = Files.size(canonicalPath.path)
             val fileInputStream = Files.newInputStream(canonicalPath.path)
-            if (range == null) return fileInputStream.toResult()
+            // The lock only covers the opening: a download must not hold up an edit. An edit in place while the file
+            // is read fails the download instead of sending old and new bytes mixed.
+            if (range == null) return ChangeDetectingInputStream(fileInputStream, canonicalPath.path, expectedBytes = size).toResult()
 
-            safeStreamSkip(fileInputStream, range.first)
-                .let { if (!it) return Result.error("Failed to get the requested range from a stream.") }
+            // Closed on every failure from here, or the file stays open until garbage collection
+            try {
+                // The file got shorter since its size was read
+                if (!safeStreamSkip(fileInputStream, range.first)) {
+                    fileInputStream.close()
+                    return Result.reject(RANGE_PAST_END)
+                }
 
-            val bounded = BoundedInputStream.builder()
-                .setInputStream(fileInputStream)
-                .setMaxCount((range.last - range.first) + 1)
-                .get()
+                val rangeLength = (range.last - range.first) + 1
+                val bounded = BoundedInputStream.builder()
+                    .setInputStream(fileInputStream)
+                    .setMaxCount(rangeLength)
+                    .get()
 
-            return bounded.toResult()
+                return ChangeDetectingInputStream(bounded, canonicalPath.path, expectedBytes = rangeLength).toResult()
+            } catch (e: Exception) {
+                runCatching { fileInputStream.close() }
+                throw e
+            }
+        } catch (e: AccessDeniedException) {
+            return Result.forbidden("Missing permission to read file.")
         } catch (e: Exception) {
             return Result.error("Failed to stream file.")
         } finally {
@@ -200,10 +217,12 @@ class FileContentService(
             return failedCount
         }
 
-        val isSymlink = Files.isSymbolicLink(currentSource)
-        if (isSymlink && !copyResolvedSymlinks) return 0
-        // A link to a network folder is never followed (§4.3)
-        if (isSymlink && reachesNetwork(currentSource)) {
+        // Junctions and mount points count as links: Java reports them as folders even with NOFOLLOW_LINKS,
+        // and their children would be checked under the link's path instead of where they really are
+        val isLink = Files.isSymbolicLink(currentSource) || LinkInspector.isDirectoryLink(currentSource)
+        if (isLink && !copyResolvedSymlinks) return 0
+        // A link to a network folder is never followed
+        if (isLink && reachesNetwork(currentSource)) {
             logZipSkip(currentSource, "link to a network folder")
             return failedCount + 1
         }
@@ -223,7 +242,7 @@ class FileContentService(
             Files.isDirectory(currentSource, LinkOption.NOFOLLOW_LINKS)
         }
 
-        val resolvedPath = if (isSymlink) {
+        val resolvedPath = if (isLink) {
             resolvePath(sourceFilePath, state.app.followSymlinks).let { result ->
                 if (result.isNotSuccessful) {
                     logZipSkip(currentSource, "failed to resolve symlink")
@@ -289,25 +308,31 @@ class FileContentService(
             }
 
             // 4. Write File to Zip
+            // Only files with data. Opening a named pipe (FIFO) would wait for a writer forever, holding the locks.
+            if (!LinkInspector.isRegularFile(realPath)) {
+                logZipSkip(currentSource, "not a regular file")
+                return@tryWithLock failedCount + 1
+            }
             try {
                 val entryName = zipEntryName(currentZipPath) ?: currentSource.fileName.invariantSeparatorsPathString
-                zip.putNextEntry(ZipEntry(entryName))
-                try {
-                    val inputOptions = if (copyResolvedSymlinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
+                val inputOptions = if (copyResolvedSymlinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
 
-                    // Use standard InputStream. getFileContent is not needed as we did manual perm checks above
-                    Files.newInputStream(currentSource, *inputOptions).use { inputStream ->
+                // Opened before the entry is added, so a file that can't be read is left out instead of added empty.
+                // Use standard InputStream. getFileContent is not needed as we did manual perm checks above
+                Files.newInputStream(currentSource, *inputOptions).use { inputStream ->
+                    zip.putNextEntry(ZipEntry(entryName))
+                    try {
                         val buffer = ByteArray(8192)
                         var bytesRead: Int
                         val buffered = BufferedInputStream(inputStream)
                         while (buffered.read(buffer).also { bytesRead = it } != -1) {
                             zip.write(buffer, 0, bytesRead)
                         }
-                    }
-                } finally {
-                    try {
-                        zip.closeEntry()
-                    } catch (_: Exception) {
+                    } finally {
+                        try {
+                            zip.closeEntry()
+                        } catch (_: Exception) {
+                        }
                     }
                 }
                 zip.flush()
@@ -349,9 +374,10 @@ class FileContentService(
             try {
                 FileErrors.retryWhenInUse { writeInPlace(canonicalPath.path, newContent) }
             } catch (e: Exception) {
-                // Read-only files stay read-only (Q38)
+                // Read-only files stay read-only
                 FileErrors.failureOf(e, canonicalPath.path)?.let { return FileErrors.resultOf(it) }
-                return Result.error("An error occurred while saving file.")
+                if (e is AccessDeniedException || FileErrors.isWriteDenied(e)) return Result.forbidden("Missing permission to edit file.")
+                return Result.error("An error occurred while saving file.", exception = e)
             }
 
             val modifiedDate = runCatching { file.lastModified() }.getOrElse { System.currentTimeMillis() }
@@ -369,7 +395,7 @@ class FileContentService(
     }
 
     /**
-     * Writes over a file, then cuts it to size. NIO opens it with share-delete, unlike java.io (§6.1).
+     * Writes over a file, then cuts it to size. NIO opens it with share-delete, unlike java.io.
      * The file stays the same file (file ID, ACL, hard links), which a temp file swapped in would not.
      * Truncating first would empty a file that another program has locked, before the write fails.
      *
@@ -403,13 +429,18 @@ class FileContentService(
         }
     }
 
+    companion object {
+        /** Rejection of a range that starts past the end, because the file got shorter. Answered with 416. */
+        const val RANGE_PAST_END = "The requested range is past the end of the file."
+    }
+
     private fun writeFully(channel: FileChannel, buffer: ByteBuffer, position: Long) {
         var at = position
         while (buffer.hasRemaining()) at += channel.write(buffer, at)
     }
 
     fun createFolder(user: Principal, rawPath: FilePath): Result<Unit> {
-        val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent)
+        val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("A folder can't be created here."))
 
         // Get folder parent path
         val canonicalParentResult = resolvePath(rawParentPath, state.app.followSymlinks)
@@ -454,7 +485,7 @@ class FileContentService(
     }
 
     fun createBlankFile(user: Principal, rawPath: FilePath): Result<FullFileMetadata> {
-        val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent)
+        val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("A file can't be created here."))
 
         // Get folder parent path
         val canonicalParentResult = resolvePath(rawParentPath, state.app.followSymlinks)

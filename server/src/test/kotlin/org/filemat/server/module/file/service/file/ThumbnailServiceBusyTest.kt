@@ -17,7 +17,7 @@ import org.junit.jupiter.api.io.TempDir
 import kotlin.io.path.listDirectoryEntries
 
 /**
- * A busy FFmpeg is not the file's fault: no error text is written as the preview, and nothing is cached (R12).
+ * A busy FFmpeg is not the file's fault: no error text is written as the preview, and nothing is cached.
  */
 class ThumbnailServiceBusyTest {
 
@@ -25,7 +25,7 @@ class ThumbnailServiceBusyTest {
     lateinit var tempDir: Path
 
     private val backend = mockk<MediaPreviewBackend> {
-        every { firstFrame(any()) } throws FfmpegBusyException()
+        every { firstFrame(any(), any()) } throws FfmpegBusyException()
     }
 
     private fun service(cacheFolder: Path): ThumbnailService {

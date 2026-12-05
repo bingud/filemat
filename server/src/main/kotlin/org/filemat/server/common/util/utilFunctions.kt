@@ -1,5 +1,7 @@
 package org.filemat.server.common.util
 
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 import com.github.f4b6a3.ulid.Ulid
 import com.github.f4b6a3.ulid.UlidCreator
 import jakarta.servlet.http.HttpServletRequest
@@ -10,6 +12,7 @@ import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.toResult
 import org.filemat.server.config.Props
 import org.filemat.server.config.TransactionTemplateConfig
+import org.filemat.server.config.TrustedProxies
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.config.platform.Platform
 import org.filemat.server.config.platform.WindowsNative
@@ -136,8 +139,41 @@ fun Short.toBoolean() = this > 0
 fun HttpServletRequest.getPrincipal() = this.getAttribute("auth") as Principal?
 
 fun HttpServletRequest.realIp(): String {
-    val header: String? = this.getHeader("X-Forwarded-For")
-    return header ?: this.remoteAddr
+    val forwardedFor = getHeaders("X-Forwarded-For")?.toList() ?: emptyList()
+    return TrustedProxies.clientAddress(remoteAddr, forwardedFor)
+}
+
+/**
+ * The scheme a trusted proxy ([TrustedProxies]) says the browser used, from `X-Forwarded-Proto`. Null from anyone else.
+ */
+fun HttpServletRequest.forwardedProto(): String? {
+    if (!TrustedProxies.isTrusted(remoteAddr)) return null
+    return getHeader("X-Forwarded-Proto")?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Returns whether the browser reached the server over HTTPS, directly or through a trusted proxy that says so
+ */
+fun HttpServletRequest.isHttps(): Boolean {
+    if (isSecure) return true
+    return forwardedProto().equals("https", ignoreCase = true)
+}
+
+/**
+ * Whether cookies set now get `Secure`. A browser drops a `Secure` cookie that arrives over plain HTTP,
+ * so a login at `http://<pc-ip>:8080` would silently fail. Without a request, cookies are `Secure`.
+ */
+fun isCurrentRequestHttps(): Boolean {
+    val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request ?: return true
+    return request.isHttps()
+}
+
+/**
+ * The client address ([realIp]) of the request this thread is handling, or null outside a request
+ */
+fun currentRequestIp(): String? {
+    val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request ?: return null
+    return runCatching { request.realIp() }.getOrNull()
 }
 
 
@@ -282,7 +318,7 @@ fun resolvePath(rawPath: FilePath, followSymlinks: Boolean, allowNonExistent: Bo
     if (PathPolicy.isVirtualRoot(rawPath.path)) return rawPath.toResult()
     // Paths without a drive on Windows are only valid inside a share
     if (!rawPath.path.isAbsolute) return Result.notFound()
-    // Network drives are never opened, and `subst` drives resolve to their folder (§4.3, Q34)
+    // Network drives are never opened, and `subst` drives resolve to their folder
     val inputPath = if (Platform.isWindows) localDrivePath(rawPath) ?: return Result.notFound() else rawPath
     // Checked before `toRealPath`, which would already connect
     if (reachesNetwork(inputPath.path)) return Result.notFound()
@@ -370,6 +406,8 @@ fun reachesNetwork(path: Path, depth: Int = 0): Boolean {
         if (!Files.isSymbolicLink(current)) continue
         val target = runCatching { Files.readSymbolicLink(current) }.getOrNull() ?: return true
         var next = current.parent.resolve(target)
+        // Checked first and by text: asking Windows about a UNC root makes it connect to the server
+        if (isUncPath(next)) return true
         // A link can point to another drive, which can be a mapped network drive
         if (next.root != current.root && isOnNetworkDrive(next)) return true
         if (index + 1 < path.nameCount) next = next.resolve(path.subpath(index + 1, path.nameCount))

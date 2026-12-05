@@ -10,7 +10,13 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.util.EnumSet
 
 class FileIdentityTest {
 
@@ -122,5 +128,48 @@ class FileIdentityTest {
         val mounts = listOf("C: /data 9p rw 0 0", "/dev/sdb1 /data ext4 rw 0 0")
 
         assertNull(FileIdentity.unstableMountType("/data/a", mounts))
+    }
+
+    /**
+     * Runs [block] while [path]'s ACL denies the current account Delete and Synchronize, what `icacls /deny user:(D)` sets
+     */
+    private fun <T> withDeleteAndSyncDenied(path: Path, block: () -> T): T {
+        val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        val me = path.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
+        val original = view.acl
+        val deny = AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(me)
+            .setPermissions(EnumSet.of(AclEntryPermission.DELETE, AclEntryPermission.SYNCHRONIZE)).build()
+        view.acl = listOf(deny) + original
+        try {
+            return block()
+        } finally {
+            view.acl = original
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a file whose ACL denies Synchronize still has its key`() {
+        val file = Files.writeString(dir.resolve("locked.txt"), "x")
+        val key = FileIdentity.fileKey(file)
+        assertNotNull(key)
+
+        withDeleteAndSyncDenied(file) {
+            // The file can't be read now, but its key is still the same
+            assertEquals(false, Files.isReadable(file))
+            assertEquals(key, FileIdentity.fileKey(file))
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `a folder whose ACL denies Synchronize still tells whether it is case-sensitive`() {
+        val folder = Files.createDirectory(dir.resolve("locked"))
+        val before = WindowsNative.isCaseSensitiveDirectory(folder)
+
+        withDeleteAndSyncDenied(folder) {
+            assertEquals(before, WindowsNative.isCaseSensitiveDirectory(folder))
+            assertNotNull(FileIdentity.fileKey(folder))
+        }
     }
 }

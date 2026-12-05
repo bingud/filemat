@@ -98,7 +98,7 @@ tasks.withType<Test> {
 }
 
 
-// Web app (Q10). Uses the installed node and npm.
+// Web app. Uses the installed node and npm.
 
 node {
 	download = false
@@ -130,11 +130,11 @@ tasks.processResources {
 }
 
 
-// Portable Windows zips (§8.1): gradlew.bat windowsDist -PreleaseVersion=1.2.3 builds x64 and arm64
+// Portable Windows zips: gradlew.bat windowsDist -PreleaseVersion=1.2.3 builds x64 and arm64
 
 val releaseVersion = providers.gradleProperty("releaseVersion").getOrElse("dev")
 
-// BtbN GPL builds, bumped each release (Q46). 7.1 matches the javacv FFmpeg; BtbN keeps month-end builds for 2 years.
+// BtbN GPL builds, bumped each release. 7.1 matches the javacv FFmpeg; BtbN keeps month-end builds for 2 years.
 val ffmpegRelease = "autobuild-2026-07-31-14-10"
 
 // Temurin (GPLv2 with Classpath Exception) may be redistributed. Pinned, because the x64 JDK's jlink builds both runtimes
@@ -277,7 +277,7 @@ val windowsDists = windowsTargets.map { target ->
 		destinationDirectory = layout.buildDirectory.dir("dist")
 		into("filemat") {
 			from(tasks.bootJar) { rename { "filemat.jar" } }
-			// cmd.exe misreads labels and goto in LF batch files (§8.4)
+			// cmd.exe misreads labels and goto in LF batch files
 			from("src/packaging/windows/filemat.cmd") {
 				filter<FixCrLfFilter>("eol" to FixCrLfFilter.CrLf.newInstance("crlf"))
 			}

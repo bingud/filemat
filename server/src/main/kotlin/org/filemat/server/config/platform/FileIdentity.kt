@@ -8,7 +8,7 @@ import java.nio.file.Path
 import java.time.Duration
 
 /**
- * Identity of a file that survives renames and moves within a volume (§3).
+ * Identity of a file that survives renames and moves within a volume.
  *
  * POSIX: `posix:<dev>:<ino>`. Windows: `win:<volumeSerial>:<fileId>`, the NTFS and ReFS file ID.
  * Links are not followed, so a link has its own key.

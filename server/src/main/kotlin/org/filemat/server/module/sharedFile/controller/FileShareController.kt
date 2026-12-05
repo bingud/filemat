@@ -5,8 +5,6 @@ import org.filemat.server.common.util.RateLimitId
 import org.filemat.server.common.util.RateLimiter
 import kotlinx.serialization.json.Json
 import org.filemat.server.common.util.controller.AController
-import org.filemat.server.common.util.dto.ArgonHash
-import org.filemat.server.common.util.encodePathSegment
 import org.filemat.server.common.util.getPrincipal
 import org.filemat.server.common.util.parseUlidOrNull
 import org.filemat.server.common.util.realIp
@@ -15,7 +13,6 @@ import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.sharedFile.service.FileShareService
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.http.ResponseEntity
-import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -25,7 +22,6 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping("/v1/file/share")
 class FileShareController(
     private val fileShareService: FileShareService,
-    private val passwordEncoder: PasswordEncoder,
     private val rateLimiter: RateLimiter,
 ) : AController() {
 
@@ -130,22 +126,25 @@ class FileShareController(
     fun createFileShareMapping(
         request: HttpServletRequest,
         @RequestParam("path") rawPath: String,
-        @RequestParam("sharePath") rawSharePath: String,
+        @RequestParam("sharePath", required = false) rawSharePath: String?,
         @RequestParam("password", required = false) rawPassword: String?,
         @RequestParam("maxAge", required = false) rawMaxAge: String?,
     ): ResponseEntity<String> {
         val principal = request.getPrincipal()!!
 
         val path = FilePath.of(rawPath)
-        val sharePath = encodePathSegment(rawSharePath)
-        val password = rawPassword?.let { ArgonHash(passwordEncoder.encode(rawPassword)) }
+        // The typed name is only a prefix; a random part makes the link unguessable
+        val sharePath = FileShareService.newShareId(rawSharePath).let {
+            if (it.isNotSuccessful) return bad(it.error)
+            it.value
+        }
         val maxAge = rawMaxAge?.toLongOrNull()
 
         val share = fileShareService.createShare(
             principal = principal,
             rawPath = path,
             sharePath = sharePath,
-            password = password,
+            rawPassword = rawPassword,
             maxAge = maxAge
         ).let {
             if (it.notFound) return bad("This file was not found.")

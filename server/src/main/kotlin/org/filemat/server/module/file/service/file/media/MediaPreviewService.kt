@@ -12,7 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Which FFmpeg video previews and media metadata use, or [problem] when there is none (Q47)
+ * Which FFmpeg video previews and media metadata use, or [problem] when there is none
  */
 class MediaPreviewStatus(
     val backend: MediaPreviewBackend? = null,
@@ -23,7 +23,7 @@ class MediaPreviewStatus(
 )
 
 /**
- * Picks the FFmpeg backend once (§7.2): the bundled javacv natives when they load,
+ * Picks the FFmpeg backend once: the bundled javacv natives when they load,
  * otherwise `ffmpeg` from `FM_FFMPEG_PATH`, otherwise from `PATH`.
  */
 @Service

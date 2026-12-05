@@ -9,7 +9,7 @@ enum class PermissionType {
 
     companion object {
         fun fromInt(i: Int): PermissionType {
-            return PermissionType.entries[i]
+            return PermissionType.entries.getOrNull(i)
                 ?: throw IllegalStateException("Invalid integer for PermissionType enum")
         }
     }

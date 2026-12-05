@@ -125,4 +125,54 @@ class SensitiveFolderPathsTest {
         assertTrue(posix.any { it.matches("/home/bob/.ssh/id") })
         assertFalse(posix.any { it.matches("/home/bob/.SSH") })
     }
+
+    // The Linux list blocks what the Windows one does, and /proc and /sys
+
+    private val posix = SensitiveFolderPaths.toSubtreeRegexList(SensitiveFolderPaths.posixList, ignoreCase = false)
+
+    private fun blockedOnLinux(path: String) = posix.any { it.matches(path) }
+
+    @Test
+    fun `the server's environment and the kernel's files are blocked on Linux`() {
+        listOf("/proc", "/proc/self/environ", "/proc/1/root", "/sys", "/sys/class").forEach { assertTrue(blockedOnLinux(it), it) }
+        assertFalse(blockedOnLinux("/procedures"))
+        assertFalse(blockedOnLinux("/srv/proc"))
+    }
+
+    @Test
+    fun `keys, cloud credentials, browser profiles and shell history in a home folder are blocked on Linux`() {
+        listOf(
+            "/home/bob/.aws/credentials",
+            "/home/bob/.azure",
+            "/home/bob/.kube/config",
+            "/home/bob/.docker/config.json",
+            "/home/bob/.git-credentials",
+            "/home/bob/.netrc",
+            "/home/bob/.bash_history",
+            "/home/bob/.zsh_history",
+            "/home/bob/.local/share/keyrings/login.keyring",
+            "/home/bob/.mozilla/firefox/x.default/logins.json",
+            "/home/bob/.thunderbird/x.default/logins.json",
+            "/home/bob/.config/google-chrome/Default/Login Data",
+            "/home/bob/.config/chromium",
+            "/home/bob/.config/BraveSoftware",
+            "/home/bob/.config/vivaldi",
+            "/home/bob/.config/opera",
+            "/home/bob/.config/microsoft-edge",
+            "/etc/letsencrypt/live/example.com/privkey.pem",
+        ).forEach { assertTrue(blockedOnLinux(it), it) }
+    }
+
+    @Test
+    fun `the rest of a home folder stays open on Linux`() {
+        listOf(
+            "/home/bob",
+            "/home/bob/Documents/report.pdf",
+            "/home/bob/.config",
+            "/home/bob/.config/Code/settings.json",
+            "/home/bob/.local/share",
+            "/home/bob/projects/.git-credentials",
+            "/home/bob/.netrc.example",
+        ).forEach { assertFalse(blockedOnLinux(it), it) }
+    }
 }

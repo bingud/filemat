@@ -4,7 +4,7 @@ import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
 
 /**
- * Windows system folders, read from environment variables and Known Folders instead of assuming `C:` (§4.1).
+ * Windows system folders, read from environment variables and Known Folders instead of assuming `C:`.
  * Paths use `/`, like API paths.
  */
 data class WindowsSystemFolders(

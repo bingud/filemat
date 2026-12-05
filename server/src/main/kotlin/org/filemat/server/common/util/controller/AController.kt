@@ -19,6 +19,7 @@ abstract class AController {
     fun unauthenticated(body: String): ResponseEntity<String> = ResponseEntity.status(401).body(ErrorResponse(body, "").serialize())
     fun internal(body: String, error: String): ResponseEntity<String> = ResponseEntity.internalServerError().body(ErrorResponse(body, error).serialize())
     fun internal(body: String): ResponseEntity<String> = ResponseEntity.internalServerError().body(ErrorResponse(body, "").serialize())
+    fun tooManyRequests(body: String): ResponseEntity<String> = ResponseEntity.status(429).body(ErrorResponse(body, "busy").serialize())
     fun unavailable(body: String): ResponseEntity<String> = ResponseEntity.status(503).body(ErrorResponse(body, "").serialize())
 
     fun forbidden(body: String, error: String): ResponseEntity<String> = ResponseEntity.status(403).body(ErrorResponse(body, error).serialize())
@@ -31,6 +32,7 @@ abstract class AController {
         streamResponse(ErrorResponse("Too many requests. Try again in ${formatMillisecondsToReadableTime(millisUntilRefill)}", "ratelimit").serialize(), 429)
 
     fun streamBad(body: String, error: String = "") = streamResponse(ErrorResponse(body, error).serialize(), 400)
+    fun streamForbidden(body: String, error: String = "") = streamResponse(ErrorResponse(body, error).serialize(), 403)
     fun streamNotFound() = ResponseEntity.status(404).build<StreamingResponseBody>()
     fun streamUnauthenticated(body: String, error: String = "") = streamResponse(ErrorResponse(body, error).serialize(), 401)
     fun streamInternal(body: String, error: String = "") = streamResponse(ErrorResponse(body, error).serialize(), 500)

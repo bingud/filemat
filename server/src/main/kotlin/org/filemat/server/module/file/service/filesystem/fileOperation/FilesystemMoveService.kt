@@ -3,6 +3,7 @@ package org.filemat.server.module.file.service.filesystem.fileOperation
 import org.filemat.server.common.InternalFolder
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
+import org.filemat.server.common.util.CaseSensitiveFolderException
 import org.filemat.server.common.util.FileErrors
 import org.filemat.server.common.util.FileFailure
 import org.filemat.server.common.util.FileFailures
@@ -21,11 +22,9 @@ import org.filemat.server.module.file.service.FileLockService
 import org.filemat.server.module.file.service.LockType
 import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.file.service.file.ThumbnailService
-import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.module.log.model.LogType
 import org.filemat.server.module.log.service.LogService
 import org.filemat.server.module.user.model.UserAction
-import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
 import java.io.IOException
 import java.nio.file.*
@@ -60,7 +59,6 @@ class FilesystemMoveService(
     private val fileService: FileService,
     private val fileLockService: FileLockService,
     private val entityService: EntityService,
-    @Lazy private val filesystemService: FilesystemService,
     private val thumbnailService: ThumbnailService,
     private val state: State,
 ) : FilesystemMoveOperations {
@@ -78,7 +76,8 @@ class FilesystemMoveService(
     ) {
         val isWriteDataFolderProtected = state.app.allowWriteDataFolder == false
 
-        if (!source.path.exists()) return@tryWithLock Result.notFound()
+        // A link whose target is gone still exists itself
+        if (!source.path.exists(LinkOption.NOFOLLOW_LINKS)) return@tryWithLock Result.notFound()
         val isFilematFile = internalFolder != null
         if (internalFolder != null && !state.isInInternalFolder(internalFolder, source.path)) {
             return@tryWithLock Result.reject("Only ${Props.appName}'s own working files can be moved this way.")
@@ -101,11 +100,39 @@ class FilesystemMoveService(
             if (state.app.isInDataFolder(source.path)) {
                 return@tryWithLock Result.reject("Cannot move ${Props.appName} data folder contents.")
             }
+            // A folder that holds the data folder, like delete. It can't move in one rename, and the file-by-file move
+            // would move everything else out of it and leave the data folder behind.
+            if (state.app.dataFolderPath.startsWith(source.path)) {
+                val verb = if (isRename ?: (source.path.parent == destination.path.parent)) "renamed" else "moved"
+                return@tryWithLock Result.reject("This folder cannot be $verb because it holds the ${Props.appName} data folder.")
+            }
+        }
+
+        val isRenameCheck = isRename ?: (source.path.parent == destination.path.parent)
+
+        // System folders (`C:\Windows`, `/etc`) are refused before anything moves: the recursive move
+        // below moves a folder's contents first and checks the folder itself last
+        if (!isFilematFile) {
+            fileService.isPathMovable(source, if (isRenameCheck || isCaseOnlyRename) "renamed" else "moved").let {
+                if (it.isNotSuccessful) return@tryWithLock it
+            }
         }
 
         if (isCaseOnlyRename) return@tryWithLock renameCaseOnly(source, destination, user, ignorePermissions)
 
-        val isFolder = Files.isDirectory(source.path, LinkOption.NOFOLLOW_LINKS) && !LinkInspector.isDirectoryLink(source.path)
+        // The destination is free, so entities at or below it belong to files that are gone. The moved files are new there
+        // and must not take them over with their grants and share links.
+        entityService.orphanMissingBelow(destination, UserAction.MOVE_FILE).let {
+            if (it.isNotSuccessful) return@tryWithLock Result.error("Failed to move file.")
+        }
+
+        val isFolder = isRealFolder(source.path)
+        val protectedPath = if (isWriteDataFolderProtected) state.app.dataFolderPath else null
+        // Each file is checked once, though a folder that can't move in one rename is walked again file by file
+        val checks = MoveChecks(user, ignorePermissions, isRenameCheck)
+        if (isFolder) {
+            moveFolderInOneRename(source, destination, isFilematFile, protectedPath, checks)?.let { return@tryWithLock it }
+        }
         val failures = FileFailures()
         val failedCount = FileErrors.withRetryBudget {
             moveRecursiveSafe(
@@ -113,11 +140,12 @@ class FilesystemMoveService(
                 currentSource = source.path,
                 currentDest = destination.path,
                 user = user,
-                protectedPath = if (isWriteDataFolderProtected) state.app.dataFolderPath else null,
+                protectedPath = protectedPath,
                 ignorePermissions = ignorePermissions,
-                isRename = isRename ?: (source.path.parent == destination.path.parent),
+                isRename = isRenameCheck,
                 isFilematFile = isFilematFile,
                 failures = failures,
+                checks = checks,
             )
         }
 
@@ -143,9 +171,9 @@ class FilesystemMoveService(
         isRename: Boolean = false,
         isFilematFile: Boolean = false,
         failures: FileFailures,
+        checks: MoveChecks,
     ): Int {
         var failedCount = 0
-        val sourceFilePath = FilePath.ofAlreadyNormalized(currentSource)
 
         // Explicit protection check: Do not move the protected path
         if (protectedPath != null && currentSource == protectedPath) return 1
@@ -169,51 +197,30 @@ class FilesystemMoveService(
                             isRename = isRename,
                             isFilematFile = isFilematFile,
                             failures = failures,
+                            checks = checks,
                         )
                     }
                 }
             } catch (e: Exception) {
+                // A folder the account running Filemat can't open
+                if (FileErrors.isAccessDenied(e)) failures.add(FileFailure.MOVE_DENIED)
                 return failedCount + 1
             }
         }
 
         // Check permissions (MOVE or RENAME). Filemat's own working files are not the user's.
         // Links are never followed, so everything below a checked working file is inside its folder too.
-        val allowed = if (isFilematFile) {
-            Result.ok()
-        } else if (isRename) {
-            fileService.isAllowedToRenameFile(user = user, canonicalPath = sourceFilePath, ignorePermissions = ignorePermissions)
-        } else {
-            fileService.isAllowedToMoveFile(user = user, canonicalPath = sourceFilePath, ignorePermissions = ignorePermissions)
-        }
-        if (allowed.isNotSuccessful) {
-            if (isDirectory) deleteUnusedDestination(currentDest)
+        val allowed = isFilematFile || checks.isAllowed(currentSource)
+        if (!allowed) {
+            // Children with their own MOVE grant may already be in it
+            if (isDirectory) keepPartialDestination(currentSource, currentDest)
             return failedCount + 1
         }
 
         // Move file OR Delete empty source folder
         // If we had failures in children, we cannot delete this folder, so we count this folder as failed
         if (isDirectory && failedCount > 0) {
-            if (Files.exists(currentDest)) {
-                val sourcePath = FilePath.ofAlreadyNormalized(currentSource)
-                val destinationPath = FilePath.ofAlreadyNormalized(currentDest)
-
-                // Duplicate DB entity for the destination folder that was copied partially
-                entityService.duplicateEntity(
-                    canonicalPath = sourcePath,
-                    canonicalDestinationPath = destinationPath,
-                    UserAction.DUPLICATE_ENTITY
-                ).let {
-                    if (it.isNotSuccessful) {
-                        filesystemService.deleteFile(
-                            target = destinationPath,
-                            user = user,
-                            ignorePermissions = true
-                        )
-                    }
-                }
-            }
-
+            keepPartialDestination(currentSource, currentDest)
             return failedCount // Don't increment, just return existing failures
         }
 
@@ -231,6 +238,8 @@ class FilesystemMoveService(
                 }
             }
         } catch (e: Exception) {
+            if (e is CaseSensitiveFolderException) failures.add(FileErrors.caseSensitiveFailure(isMove = true))
+            if (FileErrors.isAccessDenied(e) || FileErrors.isCreateBlocked(e)) failures.add(FileFailure.MOVE_DENIED)
             return failedCount + 1
         }
 
@@ -267,27 +276,110 @@ class FilesystemMoveService(
     }
 
     /**
-     * Removes a dest folder that was only created as scaffolding, when this node is not allowed
-     * to move and nothing actually landed in it.
+     * Handles the destination of a folder that was moved only in part, so it stays in both places.
+     *
+     * The files that were moved into [dest] are only there now, so it is never deleted unless it's empty
+     * (a folder made only as scaffolding for a file that then failed).
+     * When the source folder has an entity (a permission, share or saved entry), it and its permissions are copied to [dest],
+     * so the moved files keep the folder's permissions. Most folders have none, and then there is nothing to copy.
+     * When the copy fails, [dest] stays as it is and the error is logged.
      */
-    private fun deleteUnusedDestination(dest: Path) {
-        try {
-            if (!Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) return
-            val empty = Files.newDirectoryStream(dest).use { stream ->
-                !stream.iterator().hasNext()
-            }
-            if (empty) Files.delete(dest)
-        } catch (_: Exception) {
-            // Best-effort cleanup; leftover dest is preferable to failing the whole move.
+    private fun keepPartialDestination(source: Path, dest: Path) {
+        if (!Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) return
+        if (deleteIfEmpty(dest)) return
+
+        val sourcePath = FilePath.ofAlreadyNormalized(source)
+        val destinationPath = FilePath.ofAlreadyNormalized(dest)
+        val sourceEntity = entityService.getByPath(sourcePath.pathKey, UserAction.DUPLICATE_ENTITY)
+        if (sourceEntity.notFound) return
+
+        val copied = if (sourceEntity.isSuccessful) {
+            entityService.duplicateEntity(
+                canonicalPath = sourcePath,
+                canonicalDestinationPath = destinationPath,
+                userAction = UserAction.DUPLICATE_ENTITY,
+            )
+        } else {
+            sourceEntity
+        }
+        if (copied.isNotSuccessful) {
+            logService.error(
+                type = LogType.SYSTEM,
+                action = UserAction.MOVE_FILE,
+                description = "A folder was moved only in part, and its ${Props.appName} permissions could not be copied to the destination.",
+                message = "Source: $source\nDestination: $dest\n${copied.errorOrNull ?: "Not found."}",
+            )
         }
     }
+
+    /**
+     * Deletes [folder] when nothing is in it. Returns whether it was deleted.
+     */
+    private fun deleteIfEmpty(folder: Path): Boolean = try {
+        val isEmpty = Files.newDirectoryStream(folder).use { stream -> !stream.iterator().hasNext() }
+        if (isEmpty) Files.delete(folder)
+        isEmpty
+    } catch (_: Exception) {
+        // A leftover empty folder is better than failing the whole move
+        false
+    }
+
+    /**
+     * Moves a folder on the same drive with one rename. The folder itself moves, so it keeps its own permissions
+     * (explicit ACL entries on Windows, mode, owner and ACLs on Linux), its file ID, dates and case-sensitivity flag,
+     * and nobody sees it half moved.
+     * Returns null when one rename can't do it (another drive, a missing destination folder, the data folder inside,
+     * a file the user may not move, a file in use), and the folder is then moved file by file.
+     */
+    private fun moveFolderInOneRename(
+        source: FilePath,
+        destination: FilePath,
+        isFilematFile: Boolean,
+        protectedPath: Path?,
+        checks: MoveChecks,
+    ): Result<Unit>? {
+        val destinationParent = destination.path.parent ?: return null
+        if (!Files.isDirectory(destinationParent) || !isSameVolume(source.path, destination.path)) return null
+        if (protectedPath != null && protectedPath.startsWith(source.path)) return null
+        if (!isFilematFile && !canMoveAll(source.path, checks)) return null
+
+        val files = filesBelow(source.path)
+        try {
+            FileErrors.retryWhenInUse { Files.move(source.path, destination.path, StandardCopyOption.ATOMIC_MOVE) }
+        } catch (e: Exception) {
+            return null
+        }
+
+        entityService.move(path = source, newPath = destination, userAction = UserAction.MOVE_FILE).let {
+            if (it.isNotSuccessful) {
+                runCatching { Files.move(destination.path, source.path, StandardCopyOption.ATOMIC_MOVE) }
+                return Result.error("Failed to move file.")
+            }
+        }
+        for (file in files) {
+            thumbnailService.moveCacheForPath(
+                oldPath = FilePath.ofAlreadyNormalized(file),
+                newPath = FilePath.ofAlreadyNormalized(destination.path.resolve(source.path.relativize(file))),
+            )
+        }
+        return Result.ok()
+    }
+
+    /**
+     * The files and links in [folder] and the folders inside it. Links are not followed.
+     */
+    private fun filesBelow(folder: Path): List<Path> = runCatching {
+        Files.newDirectoryStream(folder).use { stream -> stream.flatMap { if (isRealFolder(it)) filesBelow(it) else listOf(it) } }
+    }.getOrDefault(emptyList())
+
+    private fun isRealFolder(path: Path) = Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && !LinkInspector.isDirectoryLink(path)
 
     /**
      * Renames a file or folder to a name that differs only in case.
      * `Files.move` does nothing when source and target are the same file, but an atomic move renames it.
      */
     private fun renameCaseOnly(source: FilePath, destination: FilePath, user: Principal, ignorePermissions: Boolean?): Result<Unit> {
-        if (!canRenameAll(source.path, user, ignorePermissions)) return Result.error("Failed to rename file.")
+        if (!canMoveAll(source.path, MoveChecks(user, ignorePermissions, isRename = true))) return Result.error("Failed to rename file.")
 
         try {
             FileErrors.retryWhenInUse { Files.move(source.path, destination.path, StandardCopyOption.ATOMIC_MOVE) }
@@ -315,16 +407,34 @@ class FilesystemMoveService(
     }
 
     /**
-     * Returns whether the user may rename [path] and everything inside it, like a recursive rename requires
+     * Returns whether the user may move (or rename) [path] and everything inside it, like a recursive move requires.
+     * Stops at the first file that may not.
      */
-    private fun canRenameAll(path: Path, user: Principal, ignorePermissions: Boolean?): Boolean {
-        val filePath = FilePath.ofAlreadyNormalized(path)
-        if (fileService.isAllowedToRenameFile(user = user, canonicalPath = filePath, ignorePermissions = ignorePermissions).isNotSuccessful) return false
-        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || LinkInspector.isDirectoryLink(path)) return true
+    private fun canMoveAll(path: Path, checks: MoveChecks): Boolean {
+        if (!checks.isAllowed(path)) return false
+        if (!isRealFolder(path)) return true
 
         return runCatching {
-            Files.newDirectoryStream(path).use { stream -> stream.all { canRenameAll(it, user, ignorePermissions) } }
+            Files.newDirectoryStream(path).use { stream -> stream.all { canMoveAll(it, checks) } }
         }.getOrDefault(false)
+    }
+
+    /**
+     * The MOVE (or RENAME, with [isRename]) check of each file of one move, made once per file. A folder that can't move
+     * in one rename is walked again file by file, which then reuses the answers of the first walk.
+     */
+    private inner class MoveChecks(private val user: Principal, private val ignorePermissions: Boolean?, private val isRename: Boolean) {
+        private val answers = HashMap<Path, Boolean>()
+
+        fun isAllowed(path: Path): Boolean = answers.getOrPut(path) {
+            val filePath = FilePath.ofAlreadyNormalized(path)
+            val result = if (isRename) {
+                fileService.isAllowedToRenameFile(user = user, canonicalPath = filePath, ignorePermissions = ignorePermissions)
+            } else {
+                fileService.isAllowedToMoveFile(user = user, canonicalPath = filePath, ignorePermissions = ignorePermissions)
+            }
+            result.isSuccessful
+        }
     }
 
     private fun internal_moveOrCleanup(
@@ -343,7 +453,7 @@ class FilesystemMoveService(
                 if ((isJunction || isReadOnly) && !isSameVolume(source, dest)) {
                     // Moving to another drive is a copy, then a delete. A junction would become an empty folder.
                     if (isJunction) return Result.reject("Links to folders cannot be moved to another drive.")
-                    // The read-only file could not be deleted after the copy (Q38)
+                    // The read-only file could not be deleted after the copy
                     failures.add(FileFailure.READ_ONLY)
                     return FileErrors.resultOf(FileFailure.READ_ONLY)
                 }
@@ -353,7 +463,15 @@ class FilesystemMoveService(
                 } catch (e: Exception) {
                     // Copying would fail the same way
                     if (FileErrors.failureOf(e, source) != null) throw e
-                    copyThenDelete(source, dest)
+                    try {
+                        copyThenDelete(source, dest)
+                    } catch (copyError: NoSuchFileException) {
+                        // Controlled folder access refuses the rename as denied and the copy as "not found"
+                        if (FileErrors.isCopyBlocked(copyError, source, dest)) {
+                            throw AccessDeniedException(dest.toString()).apply { addSuppressed(copyError) }
+                        }
+                        throw copyError
+                    }
                 }
             }
             Result.ok()
@@ -368,9 +486,9 @@ class FilesystemMoveService(
                 failures.add(it)
                 return FileErrors.resultOf(it)
             }
-            val isPermissionError = e.suppressed.any { it is AccessDeniedException } || e is AccessDeniedException
-            if (isPermissionError) {
-                Result.error("Missing permission to move file.")
+            if (FileErrors.isAccessDenied(e)) {
+                failures.add(FileFailure.MOVE_DENIED)
+                FileErrors.resultOf(FileFailure.MOVE_DENIED)
             } else {
                 Result.error("Failed to move file due to filesystem error.")
             }

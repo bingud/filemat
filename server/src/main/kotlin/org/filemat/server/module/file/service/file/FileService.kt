@@ -14,6 +14,7 @@ import org.filemat.server.module.file.service.file.component.*
 import org.filemat.server.module.file.service.file.component.FileContentService.EditFileResult
 import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.sharedFile.model.FileShare
+import org.filemat.server.module.sharedFile.model.MissingFileShare
 import org.filemat.server.module.sharedFile.resolveSharedFilePath
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.context.annotation.Lazy
@@ -83,7 +84,7 @@ class FileService(
     fun moveFile(user: Principal, rawPath: FilePath, rawNewPath: FilePath): Result<Unit>
             = fileMoveService.moveFile(user = user, rawPath = rawPath, rawDestinationPath = rawNewPath)
 
-    fun moveMultipleFiles(user: Principal, rawPaths: List<FilePath>, rawNewParentPath: FilePath): Result<List<FilePath>>
+    fun moveMultipleFiles(user: Principal, rawPaths: List<FilePath>, rawNewParentPath: FilePath): Result<MoveFilesResult>
             = fileMoveService.moveMultipleFiles(user = user, rawPaths = rawPaths, rawNewParentPath = rawNewParentPath)
 
     fun copyFile(user: Principal, rawPath: FilePath, rawDestinationPath: FilePath): Result<FullFileMetadata>
@@ -180,6 +181,9 @@ class FileService(
     fun getSharedFileList(user: Principal, getAll: Boolean, userAction: UserAction): Result<List<FullFileMetadata>>
             = fileEntryListsService.getSharedFileList(user = user, getAll = getAll, userAction = userAction)
 
+    fun getMissingSharedFiles(user: Principal, getAll: Boolean, userAction: UserAction): Result<List<MissingFileShare>>
+            = fileEntryListsService.getMissingSharedFiles(user = user, getAll = getAll, userAction = userAction)
+
     // --- File security ---
 
     fun getActualFilePermissions(user: Principal, canonicalPath: FilePath): Set<FilePermission>
@@ -196,6 +200,9 @@ class FileService(
 
     fun isAllowedToMoveFile(user: Principal, canonicalPath: FilePath, ignorePermissions: Boolean? = null): Result<Unit>
             = fileSecurityService.isAllowedToMoveFile(user = user, canonicalPath = canonicalPath, ignorePermissions = ignorePermissions)
+
+    fun isPathMovable(canonicalPath: FilePath, verb: String = "moved"): Result<Unit>
+            = fileSecurityService.isPathMovable(canonicalPath = canonicalPath, verb = verb)
 
     fun isAllowedToRenameFile(user: Principal, canonicalPath: FilePath, ignorePermissions: Boolean? = null): Result<Unit>
             = fileSecurityService.isAllowedToRenameFile(user = user, canonicalPath = canonicalPath, ignorePermissions = ignorePermissions)

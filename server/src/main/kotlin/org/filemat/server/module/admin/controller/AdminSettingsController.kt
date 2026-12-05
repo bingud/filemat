@@ -92,7 +92,7 @@ class AdminSettingsController(
     }
 
     /**
-     * Whether video previews work, and with which FFmpeg (Q47)
+     * Whether video previews work, and with which FFmpeg
      */
     @GetMapping("/video-previews")
     fun adminGetVideoPreviewStatusMapping(): ResponseEntity<String> {
@@ -125,7 +125,9 @@ class AdminSettingsController(
             if (it.hasError) return internal(it.error)
         }
 
-        fileVisibilityService.removePath(path, UserAction.REMOVE_FILE_VISIBILITY_CONFIGURATION)
+        fileVisibilityService.removePath(path, UserAction.REMOVE_FILE_VISIBILITY_CONFIGURATION).let {
+            if (it.isNotSuccessful) return internal(it.error)
+        }
 
         logService.info(
             LogType.AUDIT,
@@ -241,7 +243,10 @@ class AdminSettingsController(
         settingService.set_uploadFolderPath(user, path).let {
             if (it.rejected) return bad(it.error)
             if (it.isNotSuccessful) return internal(it.errorOrNull ?: "Failed to update upload folder path.")
-            return ok(it.value.pathString)
+            return ok(json {
+                put("path", it.value.path.pathString)
+                it.value.warning?.let { warning -> put("warning", warning) }
+            })
         }
     }
 

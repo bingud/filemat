@@ -7,7 +7,7 @@ import java.nio.file.Path
 import java.time.Duration
 
 /**
- * Per-folder case sensitivity (§2.3).
+ * Per-folder case sensitivity.
  *
  * POSIX folders are always case-sensitive. Windows folders are case-insensitive unless they have
  * the flag set by `fsutil file setCaseSensitiveInfo <folder> enable` (WSL sets it on folders it creates).

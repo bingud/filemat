@@ -9,13 +9,16 @@ import org.filemat.server.config.platform.FileIdentity
 import org.filemat.server.config.platform.LinkInspector
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.config.platform.Platform
+import org.filemat.server.config.platform.WindowsNative
 import org.filemat.server.module.file.model.FileMetadata
 import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.file.model.FileType
 import org.filemat.server.module.file.service.filesystem.fileOperation.*
 import org.springframework.stereotype.Service
 import java.nio.file.*
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFileAttributeView
 import java.util.UUID
 import kotlin.io.path.*
 
@@ -50,6 +53,8 @@ class FilesystemService(
             Files.createDirectories(folder.path)
             Result.ok()
         } catch (e: Exception) {
+            // The web adds the Windows hint to this message
+            if (FileErrors.isAccessDenied(e) || FileErrors.isCreateBlocked(e, folder.path)) return Result.reject("Missing permission to create folder.")
             Result.error("Failed to create folder.", exception = e)
         }
     }
@@ -60,16 +65,18 @@ class FilesystemService(
             Files.createFile(path.path)
             Result.ok()
         } catch (e: Exception) {
+            if (FileErrors.isAccessDenied(e) || FileErrors.isCreateBlocked(e, path.path)) return Result.reject("Missing permission to create file.")
             Result.error("Failed to create file.", exception = e)
         }
     }
 
     fun replaceFileContentsAtomically(source: FilePath, destination: FilePath): Result<Unit> {
-        // Read-only files stay read-only (Q38). Checked first, so the upload isn't copied for nothing.
+        // Read-only files stay read-only. Checked first, so the upload isn't copied for nothing.
         if (FileErrors.isReadOnlyFile(destination.path)) return FileErrors.resultOf(FileFailure.READ_ONLY)
 
-        val replacementTemp = destination.path.resolveSibling(".filemat-replace-${destination.path.fileName}-${UUID.randomUUID()}.tmp")
-        // Access denied while the temp file is made or filled is a missing right. Only the swap of an open file looks like it (§6.1).
+        // Short, so a file whose name is near the 255 character limit can be replaced too
+        val replacementTemp = destination.path.resolveSibling(".fm-${UUID.randomUUID().toString().take(8)}.tmp")
+        // Access denied while the temp file is made or filled is a missing right. Only the swap of an open file looks like it.
         var isSwapping = false
 
         return try {
@@ -80,6 +87,11 @@ class FilesystemService(
             setHidden(replacementTemp, true)
             Files.newOutputStream(replacementTemp, StandardOpenOption.TRUNCATE_EXISTING).use { Files.copy(source.path, it) }
             setHidden(replacementTemp, false)
+
+            // The new file takes the old one's permissions, as an edit keeps them. Not kept: hard links, and the owner unless Filemat may set it.
+            if (!keepPermissions(original = destination.path, replacement = replacementTemp)) {
+                return Result.error("The file's permissions could not be kept, so it was not replaced.")
+            }
 
             isSwapping = true
             FileErrors.retryWhenInUse({ FileErrors.isTargetInUse(it, destination.path) }) {
@@ -98,6 +110,7 @@ class FilesystemService(
 
             Result.ok()
         } catch (e: NoSuchFileException) {
+            if (!isSwapping && FileErrors.isCreateBlocked(e, replacementTemp)) return Result.reject("Missing permission to replace file.")
             Result.notFound()
         } catch (e: Exception) {
             if (if (isSwapping) FileErrors.isTargetInUse(e, destination.path) else FileErrors.isInUse(e)) return FileErrors.resultOf(FileFailure.IN_USE)
@@ -106,6 +119,28 @@ class FilesystemService(
         } finally {
             runCatching { Files.deleteIfExists(replacementTemp) }
         }
+    }
+
+    /**
+     * Gives [replacement] the permissions of [original] before it takes its place. Windows: the original's own ACL entries and whether
+     * it inherits; the inherited ones come from the folder, which is the same. POSIX: the mode, and the owner and group where Filemat may set them.
+     * Returns false when they could be read but not set. A file system without permissions (FAT) has nothing to keep.
+     */
+    private fun keepPermissions(original: Path, replacement: Path): Boolean {
+        if (!Files.exists(original, LinkOption.NOFOLLOW_LINKS)) return true
+        if (Platform.isWindows) {
+            val store = runCatching { Files.getFileStore(original) }.getOrNull() ?: return true
+            if (!store.supportsFileAttributeView(AclFileAttributeView::class.java)) return true
+            return WindowsNative.copyDacl(original, replacement) != null
+        }
+
+        val view = Files.getFileAttributeView(original, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS) ?: return true
+        val attributes = runCatching { view.readAttributes() }.getOrNull() ?: return true
+        val target = Files.getFileAttributeView(replacement, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS) ?: return false
+        // Owner first: a change of owner can clear the setuid and setgid bits. Only root may give a file away.
+        runCatching { target.setOwner(attributes.owner()) }
+        runCatching { target.setGroup(attributes.group()) }
+        return runCatching { target.setPermissions(attributes.permissions()) }.isSuccess
     }
 
     private fun setHidden(path: Path, hidden: Boolean) {
@@ -130,7 +165,7 @@ class FilesystemService(
             ?: return null
 
         val linkKind = LinkInspector.kindOf(path.path, attributes)
-        // A link to a network folder is never followed, not even to tell a folder from a file (§4.3)
+        // A link to a network folder is never followed, not even to tell a folder from a file
         val isNetworkLink = attributes.isSymbolicLink && reachesNetwork(path.path)
         val type = when {
             isNetworkLink -> FileType.FILE_LINK
@@ -143,7 +178,7 @@ class FilesystemService(
                 val resolved = path.path.parent.resolve(target).normalize()
                 if (Files.isDirectory(resolved)) FileType.FOLDER_LINK else FileType.FILE_LINK
             }
-            // OneDrive placeholders and deduplicated files (Q42)
+            // OneDrive placeholders and deduplicated files
             linkKind == LinkInspector.Kind.DATA -> FileType.FILE
             else -> FileType.OTHER
         }
@@ -159,6 +194,18 @@ class FilesystemService(
             isExecutable = !isNetworkLink && Files.isExecutable(path.path),
             isWritable = !isNetworkLink && Files.isWritable(path.path),
         )
+    }
+
+    /**
+     * Returns whether [getMetadata] has nothing for a path because the operating system denies access to it
+     */
+    fun isAccessDenied(path: FilePath): Boolean = try {
+        Files.readAttributes(path.path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        false
+    } catch (e: AccessDeniedException) {
+        true
+    } catch (e: Exception) {
+        false
     }
 
     /**

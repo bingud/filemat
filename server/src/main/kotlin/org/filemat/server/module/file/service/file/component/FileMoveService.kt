@@ -12,6 +12,7 @@ import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.module.savedFile.SavedFileService
+import kotlinx.serialization.Serializable
 import org.springframework.stereotype.Service
 
 @Service
@@ -24,7 +25,7 @@ class FileMoveService(
 
     fun moveFile(user: Principal, rawPath: FilePath, rawDestinationPath: FilePath): Result<Unit> {
         // Resolve the target path
-        val rawParent = FilePath.ofAlreadyNormalized(rawPath.path.parent)
+        val rawParent = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("Cannot move root folder."))
 
         val sourceParent = resolvePath(rawParent, state.app.followSymlinks)
             .let { canonicalResult ->
@@ -39,7 +40,7 @@ class FileMoveService(
         if (PathPolicy.isRoot(canonicalPath.path)) return Result.reject("Cannot move root folder.")
 
         // Get the target parent folder
-        val rawDestinationParentPath = FilePath.ofAlreadyNormalized(rawDestinationPath.path.parent)
+        val rawDestinationParentPath = FilePath.ofAlreadyNormalized(rawDestinationPath.path.parent ?: return Result.reject("A file can't be moved here."))
 
         // Resolve the target path
         val destinationParentPath = resolvePath(rawDestinationParentPath, state.app.followSymlinks)
@@ -78,24 +79,39 @@ class FileMoveService(
     }
 
     /**
-     * Moves multiple files, returns inputted paths of successfully moved files
+     * Moves multiple files into [rawNewParentPath]
+     * @return The moved paths as they were given, and why the others were not moved
      */
-    fun moveMultipleFiles(user: Principal, rawPaths: List<FilePath>, rawNewParentPath: FilePath): Result<List<FilePath>> {
+    fun moveMultipleFiles(user: Principal, rawPaths: List<FilePath>, rawNewParentPath: FilePath): Result<MoveFilesResult> {
         val canonicalResult = resolvePath(rawNewParentPath, state.app.followSymlinks)
         if (canonicalResult.isNotSuccessful) return canonicalResult.cast()
         val newParentPath = canonicalResult.value
 
-        val movedFiles: MutableList<FilePath> = mutableListOf()
+        val moved = mutableListOf<String>()
+        val failed = mutableListOf<MoveFailure>()
         rawPaths.forEach { rawPath ->
-            val newPath = FilePath.ofAlreadyNormalized(newParentPath.path.resolve(rawPath.path.fileName))
-            if (newPath == newParentPath) return@forEach
+            val apiPath = PathPolicy.toApiString(rawPath.originalInputPath)
+            // `/` and drive roots have no name to move under the new folder
+            val name = rawPath.path.fileName
+            if (name == null) {
+                failed += MoveFailure(path = apiPath, message = "Cannot move root folder.")
+                return@forEach
+            }
 
-            val op = moveFile(user, rawPath, newPath)
-            if (op.isSuccessful) {
-                movedFiles.add(rawPath)
+            val result = moveFile(user, rawPath, FilePath.ofAlreadyNormalized(newParentPath.path.resolve(name)))
+            if (result.isSuccessful) {
+                moved += apiPath
+            } else {
+                failed += MoveFailure(path = apiPath, message = result.errorOrNull ?: "File was not found.")
             }
         }
 
-        return Result.ok(movedFiles)
+        return Result.ok(MoveFilesResult(moved = moved, failed = failed))
     }
 }
+
+@Serializable
+data class MoveFilesResult(val moved: List<String>, val failed: List<MoveFailure>)
+
+@Serializable
+data class MoveFailure(val path: String, val message: String)

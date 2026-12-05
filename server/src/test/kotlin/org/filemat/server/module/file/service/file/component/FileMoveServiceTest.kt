@@ -84,4 +84,52 @@ class FileMoveServiceTest {
 
         verify { filesystemService.moveFile(source = FilePath.ofAlreadyNormalized(folder), destination = any(), user = user, isRename = true) }
     }
+
+    @Test
+    fun `moving a root folder is refused, not a crash`() {
+        val root = tempDir.toRealPath().root
+
+        val result = move(root, tempDir.toRealPath().resolve("moved"))
+
+        assertRejected(result)
+        assertEquals("Cannot move root folder.", result.error)
+    }
+
+    @Test
+    fun `moving onto a root folder is refused, not a crash`() {
+        val file = Files.writeString(tempDir.toRealPath().resolve("file.txt"), "x")
+
+        val result = move(file, file.root)
+
+        assertRejected(result)
+        assertEquals("A file can't be moved here.", result.error)
+    }
+
+    @Test
+    fun `a root folder in a move of many files is refused, not a crash`() {
+        val real = tempDir.toRealPath()
+
+        // Threw NullPointerException before
+        val result = service.moveMultipleFiles(user, listOf(FilePath.ofAlreadyNormalized(real.root)), FilePath.ofAlreadyNormalized(real))
+
+        verify(exactly = 0) { filesystemService.moveFile(any(), any(), any(), any(), any(), any()) }
+        assertEquals(emptyList<String>(), result.value.moved)
+        assertEquals(listOf("Cannot move root folder."), result.value.failed.map { it.message })
+    }
+
+    @Test
+    fun `a move of many files says why each failed one wasn't moved`() {
+        val folder = Files.createDirectories(tempDir.toRealPath().resolve("dest"))
+        val ok = Files.writeString(tempDir.toRealPath().resolve("ok.txt"), "ok")
+        val refused = Files.writeString(tempDir.toRealPath().resolve("refused.txt"), "no")
+        every { fileService.isAllowedToEditFile(any(), any(), any()) } returns Result.ok()
+        every { filesystemService.moveFile(FilePath.ofAlreadyNormalized(ok), any(), any(), any(), any(), any()) } returns Result.ok()
+        every { filesystemService.moveFile(FilePath.ofAlreadyNormalized(refused), any(), any(), any(), any(), any()) } returns Result.reject("You do not have permission to move this file.")
+
+        val result = service.moveMultipleFiles(user, listOf(FilePath.ofAlreadyNormalized(ok), FilePath.ofAlreadyNormalized(refused)), FilePath.ofAlreadyNormalized(folder))
+
+        assertEquals(1, result.value.moved.size)
+        assertEquals(1, result.value.failed.size)
+        assertEquals("You do not have permission to move this file.", result.value.failed.single().message)
+    }
 }

@@ -10,6 +10,7 @@ import org.filemat.server.module.service.AppService
 import org.filemat.server.module.setting.service.SettingService
 import org.filemat.server.module.setting.service.component.ThumbCacheSettingService
 import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.MigrationVersion
 import org.springframework.core.env.Environment
 import org.springframework.core.io.ClassPathResource
 import org.springframework.jdbc.core.ConnectionCallback
@@ -38,16 +39,26 @@ class DatabaseSetup(
 ) {
     private val keptBackups = 3
 
+    /** The database file that backups copy. Tests point it at their own database. */
+    internal var databaseFile: Path = Props.databaseFile
+
+    /**
+     * Flyway for the app database. A database with tables but no Flyway history (from before Flyway) is baselined at
+     * [baselineVersion], by default 1, so every migration runs on it.
+     */
+    private fun flyway(baselineVersion: MigrationVersion? = null): Flyway? {
+        val jdbcUrl = environment.getProperty("spring.datasource.url") ?: return null
+        return Flyway.configure()
+            .dataSource(jdbcUrl, /* user */ null,  /* Password */ null)
+            .baselineOnMigrate(true)
+            .apply { if (baselineVersion != null) baselineVersion(baselineVersion) }
+            .load()
+    }
+
     fun runFlywayMigrations() {
         println("Running flyway migrations...")
 
-        val jdbcUrl = environment.getProperty("spring.datasource.url")
-            ?: return println("JDBC URL is null.")
-
-        val flyway = Flyway.configure()
-            .dataSource(jdbcUrl, /* user */ null,  /* Password */ null)
-            .baselineOnMigrate(true)
-            .load()
+        val flyway = flyway() ?: return println("JDBC URL is null.")
 
         backUpBeforeMigrations(flyway)
         val result = flyway.migrate()
@@ -61,7 +72,7 @@ class DatabaseSetup(
         val info = flyway.info()
         if (info.pending().isEmpty()) return
         val version = info.current()?.version ?: return
-        writeBackup(Props.databaseFile, version.toString())
+        writeBackup(databaseFile, version.toString())
     }
 
     /**
@@ -117,31 +128,69 @@ class DatabaseSetup(
         }
     }
 
+    /**
+     * Creates the tables of a new database from `sqlite-schema.sql`, the newest schema, and marks it as migrated to the
+     * newest version, so no migration runs on it.
+     *
+     * An existing database is left to the migrations. One below [legacySchemaVersion] first gets `sqlite-schema-legacy.sql`,
+     * which older versions ran on every start: they relied on it to create tables that were added later.
+     */
     fun initialize_setUpSchema() {
-        println("Setting schema from `resources/sqlite-schema.sql`")
-
-        val resource = ClassPathResource("sqlite-schema.sql")
-        val sql = resource.inputStream.bufferedReader().use { it.readText() }
-
-
-        println("******************\nExecuting SQL\nSQLite initialization\n******************\n\n")
-        println("PRAGMA foreign_keys;")
-        val pragmaResult = jdbcTemplate.queryForObject("PRAGMA foreign_keys;", Int::class.java)
-        println("RESULT: $pragmaResult")
-        if (pragmaResult != 1) {
+        val foreignKeys = jdbcTemplate.queryForObject("PRAGMA foreign_keys;", Int::class.java)
+        if (foreignKeys != 1) {
             println("SQL INITIALIZATION FAILED\nPragma foreign_keys is not 1.\nForeign keys were not enabled for this SQLite connection.")
             exitProcess(1)
         }
 
-        sql.split(";")  // Split by statement
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .forEach { statement ->
-                println(statement + "\n")
-                jdbcTemplate.execute(statement)
-            }
+        val flyway = flyway() ?: run {
+            println("JDBC URL is null.")
+            exitProcess(1)
+        }
 
+        if (isNewDatabase()) {
+            println("Creating the database from `resources/$schemaFile`")
+            // Baselined first: if the start stops before the tables are committed, the next start still sees a new database.
+            // A baseline left behind by such a start is kept, and migrations newer than it run.
+            if (flyway.info().current() == null) {
+                val newest = flyway.info().all().mapNotNull { it.version }.maxOrNull()
+                if (newest != null) flyway(baselineVersion = newest)?.baseline()
+            }
+            runSchemaFile(schemaFile)
+        } else {
+            val current = flyway.info().current()?.version
+            if (current == null || current < legacySchemaVersion) {
+                println("Checking the tables with `resources/$legacySchemaFile`")
+                runSchemaFile(legacySchemaFile)
+            }
+        }
         println("SQLite schema initialized.")
+    }
+
+    /** True when the database has no tables of its own yet (a Flyway history table may exist) */
+    internal fun isNewDatabase(): Boolean {
+        val tables = jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'flyway_schema_history'",
+            Int::class.java
+        )
+        return tables == 0
+    }
+
+    /** Runs a schema file from the resources in one transaction, so a stopped start leaves no half-made tables */
+    private fun runSchemaFile(name: String) {
+        val statements = schemaStatements(name)
+        jdbcTemplate.execute(ConnectionCallback { connection ->
+            val autoCommit = connection.autoCommit
+            connection.autoCommit = false
+            try {
+                connection.createStatement().use { st -> statements.forEach { st.execute(it) } }
+                connection.commit()
+            } catch (e: Exception) {
+                connection.rollback()
+                throw e
+            } finally {
+                connection.autoCommit = autoCommit
+            }
+        })
     }
 
 
@@ -184,5 +233,22 @@ class DatabaseSetup(
 
         // Thumbnail cache settings
         thumbCacheSettingService.initializeSettings()
+    }
+
+    companion object {
+        const val schemaFile = "sqlite-schema.sql"
+        const val legacySchemaFile = "sqlite-schema-legacy.sql"
+
+        /**
+         * The first migration after the last release (1.63.0-beta, at V8). Every Filemat that made a database at it or newer
+         * created all tables already, so only an older database needs `sqlite-schema-legacy.sql`.
+         */
+        val legacySchemaVersion: MigrationVersion = MigrationVersion.fromVersion("9")
+
+        /** The statements of a schema file in the resources. Comment lines are left out, and no statement may contain `;` in a string. */
+        fun schemaStatements(name: String): List<String> =
+            ClassPathResource(name).inputStream.bufferedReader().use { it.readText() }
+                .lines().filterNot { it.trimStart().startsWith("--") }.joinToString("\n")
+                .split(";").map { it.trim() }.filter { it.isNotEmpty() }
     }
 }

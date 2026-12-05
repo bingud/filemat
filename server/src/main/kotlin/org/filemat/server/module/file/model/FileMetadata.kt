@@ -29,7 +29,7 @@ data class FileMetadata(
     override val isExecutable: Boolean,
     override val isWritable: Boolean,
     /**
-     * Set on the listed folder: whether names in it are case-sensitive (§2.3)
+     * Set on the listed folder: whether names in it are case-sensitive
      */
     val caseSensitive: Boolean? = null,
 ) : AbstractFileMetadata()
@@ -47,7 +47,7 @@ data class FullFileMetadata(
     override val permissions: Collection<FilePermission>,
     override val isSaved: Boolean?,
     /**
-     * Set on the listed folder: whether names in it are case-sensitive (§2.3)
+     * Set on the listed folder: whether names in it are case-sensitive
      */
     val caseSensitive: Boolean? = null,
 ) : AbstractFullFileMetadata() {

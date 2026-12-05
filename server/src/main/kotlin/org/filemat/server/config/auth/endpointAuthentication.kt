@@ -3,19 +3,16 @@ package org.filemat.server.config.auth
 import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.permission.model.Permission
 import org.filemat.server.module.permission.model.SystemPermission
-import org.springframework.boot.context.event.ApplicationReadyEvent
-import org.springframework.context.event.EventListener
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.core.annotation.AnnotationUtils
 import org.springframework.stereotype.Component
-import org.springframework.web.bind.annotation.RequestMethod
+import org.springframework.web.method.HandlerMethod
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
+import org.springframework.web.util.ServletRequestPathUtils
+import java.lang.reflect.Method
 
-/**
- * Endpoint auth and configuration
- */
-val endpointAuthMap: HashMap<String, EndpointAuth> = HashMap()
-
-/** `@Cors` servlet paths. Filled when mappings are collected. */
+/** `@Cors` servlet paths. Filled when mappings are collected, before the port opens. */
 val corsOpenPaths: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
 
@@ -43,88 +40,95 @@ annotation class BeforeSetup
 
 
 data class EndpointAuth(
-    val path: String,
-    val httpMethod: RequestMethod,
     val authenticated: Boolean = true,
     val requiredPermissions: List<Permission> = emptyList(),
-    val isBeforeSetup: Boolean,
-)
+    val isBeforeSetup: Boolean = false,
+) {
+    companion object {
+        /** For a request no handler method answers: logged in, after setup (fail closed) */
+        val default = EndpointAuth()
+    }
+}
 
 
 /**
- * Component that collects annotations from endpoints
+ * Collects the auth annotations of every handler method, and finds the one a request goes to.
  *
- * For auth or configuration
+ * Built before the port opens: `afterSingletonsInstantiated` runs before Tomcat's connector starts.
+ * A request is matched the way the dispatcher matches it (pattern, HTTP method), so a route with a path variable
+ * gets its own rules, and a request that no handler method answers gets [EndpointAuth.default].
  */
 @Component
 class AuthenticatedMappingConfig(
     private val requestMappingHandlerMapping: RequestMappingHandlerMapping
-) {
-    @EventListener(ApplicationReadyEvent::class)
+) : SmartInitializingSingleton {
+
+    @Volatile
+    private var byMethod: Map<Method, EndpointAuth> = emptyMap()
+
+    override fun afterSingletonsInstantiated() = collectMappings()
+
+    /**
+     * The rules for [request], whose servlet path has no `/api` prefix. [EndpointAuth.default] when no handler method answers it.
+     */
+    fun endpointFor(request: HttpServletRequest): EndpointAuth {
+        val method = handlerMethodOf(request) ?: return EndpointAuth.default
+        return byMethod[method] ?: EndpointAuth.default
+    }
+
+    private fun handlerMethodOf(request: HttpServletRequest): Method? {
+        // The handler mapping reads the parsed path, which the dispatcher only sets later
+        val previous = request.getAttribute(ServletRequestPathUtils.PATH_ATTRIBUTE)
+        return try {
+            ServletRequestPathUtils.parseAndCache(request)
+            (requestMappingHandlerMapping.getHandler(request)?.handler as? HandlerMethod)?.method
+        } catch (e: Exception) {
+            // No match for the method or parameters, which the dispatcher answers on its own
+            null
+        } finally {
+            if (previous == null) ServletRequestPathUtils.clearParsedRequestPath(request)
+            else request.setAttribute(ServletRequestPathUtils.PATH_ATTRIBUTE, previous)
+        }
+    }
+
     fun collectMappings() {
-        endpointAuthMap.clear() // clear any previous mappings
-        corsOpenPaths.clear()
+        val collected = HashMap<Method, EndpointAuth>()
+        val cors = HashSet<String>()
 
         // Iterate over all Spring request mappings.
         val handlerMethods = requestMappingHandlerMapping.handlerMethods
         handlerMethods.forEach { (mappingInfo, handlerMethod) ->
-            // Look for @Authenticated on the method; if not present, check the controller class.
-            val methodAuthAnnotation = AnnotationUtils.findAnnotation(handlerMethod.method, Authenticated::class.java)
-            val classAuthAnnotation = AnnotationUtils.findAnnotation(handlerMethod.beanType, Authenticated::class.java)
-            val authAnnotation = methodAuthAnnotation ?: classAuthAnnotation
-
-            // Look for @Unauthenticated on the method; if not present, check the controller class.
-            val methodUnauthAnnotation = AnnotationUtils.findAnnotation(handlerMethod.method, Unauthenticated::class.java)
-            val classUnauthAnnotation = AnnotationUtils.findAnnotation(handlerMethod.beanType, Unauthenticated::class.java)
-            val unauthAnnotation = methodUnauthAnnotation ?: classUnauthAnnotation
-
-            val methodCorsAnnotation = AnnotationUtils.findAnnotation(handlerMethod.method, Cors::class.java)
-            val classCorsAnnotation = AnnotationUtils.findAnnotation(handlerMethod.beanType, Cors::class.java)
-            val openCors = methodCorsAnnotation != null || classCorsAnnotation != null
-
-            // Look for @BeforeSetup on the method; if not present, check the controller class.
-            val methodBeforeSetupAnnotation = AnnotationUtils.findAnnotation(handlerMethod.method, BeforeSetup::class.java)
-            val classBeforeSetupAnnotation = AnnotationUtils.findAnnotation(handlerMethod.beanType, BeforeSetup::class.java)
-            val beforeSetupAnnotation = methodBeforeSetupAnnotation ?: classBeforeSetupAnnotation
-            val isBeforeSetup = beforeSetupAnnotation != null
+            val authAnnotation = findAnnotation(handlerMethod, Authenticated::class.java)
+            val unauthAnnotation = findAnnotation(handlerMethod, Unauthenticated::class.java)
+            val openCors = findAnnotation(handlerMethod, Cors::class.java) != null
+            val isBeforeSetup = findAnnotation(handlerMethod, BeforeSetup::class.java) != null
 
             // Authenticate endpoint by default, unless @Unauthenticated
             val (isAuthenticated, permissions) = when {
-                // If there's an @Unauthenticated on either method or class
                 unauthAnnotation != null -> false to emptyList<Permission>()
-
-                // Otherwise, if there's @Authenticated (on method or class), use its permissions
                 authAnnotation != null -> true to authAnnotation.systemPermissions.toList()
-
-                // If neither annotation is present, default to authenticated with no permissions
                 else -> true to emptyList<Permission>()
             }
 
-            // Retrieve the mapping patterns (paths).
-            val patterns = mappingInfo.patternsCondition?.patterns?.takeIf { it.isNotEmpty() }
-                ?: mappingInfo.pathPatternsCondition?.patternValues.orEmpty()
-            if (patterns.isEmpty()) return@forEach
+            collected[handlerMethod.method] = EndpointAuth(
+                authenticated = isAuthenticated,
+                requiredPermissions = permissions,
+                isBeforeSetup = isBeforeSetup,
+            )
 
-            // Retrieve HTTP methods; default to GET if none specified.
-            val httpMethods = if (mappingInfo.methodsCondition.methods.isEmpty())
-                setOf(RequestMethod.GET)
-            else
-                mappingInfo.methodsCondition.methods
-
-            // Create an EndpointAuth for every combination of path and HTTP method.
-            for (pattern in patterns) {
-                if (openCors) corsOpenPaths.add(pattern)
-                for (httpMethod in httpMethods) {
-                    val endpointAuth = EndpointAuth(
-                        path = pattern,
-                        httpMethod = httpMethod,
-                        authenticated = isAuthenticated,
-                        requiredPermissions = permissions,
-                        isBeforeSetup = isBeforeSetup
-                    )
-                    endpointAuthMap[pattern] = endpointAuth
-                }
+            if (openCors) {
+                val patterns = mappingInfo.patternsCondition?.patterns?.takeIf { it.isNotEmpty() }
+                    ?: mappingInfo.pathPatternsCondition?.patternValues.orEmpty()
+                cors += patterns
             }
         }
+
+        byMethod = collected.toMap()
+        corsOpenPaths.retainAll(cors)
+        corsOpenPaths.addAll(cors)
     }
+
+    /** The annotation on the method, or else on its controller class */
+    private fun <A : Annotation> findAnnotation(handlerMethod: HandlerMethod, type: Class<A>): A? =
+        AnnotationUtils.findAnnotation(handlerMethod.method, type) ?: AnnotationUtils.findAnnotation(handlerMethod.beanType, type)
 }

@@ -29,16 +29,36 @@ fun main(args: Array<String>) {
     if (Platform.isWindows) {
         startLogFile()
         warnIfElevated()
+        stopWithLauncher()
     }
 
     runApplication<ServerApplication>(*args) {
-        setDefaultProperties(mapOf("spring.datasource.url" to "jdbc:sqlite:${Props.databaseFile}"))
+        setDefaultProperties(mapOf("spring.datasource.url" to Props.databaseUrl(Props.databaseFile)))
+    }
+}
+
+/**
+ * Windows: ending the scheduled task or closing the console ends the `cmd.exe` that runs `filemat.cmd`, but not Java,
+ * which would keep serving without a window and block the port for the next start.
+ * `filemat.cmd` sets `FM_STOP_WITH_LAUNCHER`, and Filemat then shuts down when the process that started it ends.
+ * A plain `java -jar` start doesn't set it and is left alone.
+ */
+internal fun stopWithLauncher(
+    env: Map<String, String?> = System.getenv(),
+    launcher: ProcessHandle? = ProcessHandle.current().parent().orElse(null),
+    stop: () -> Unit = { exitProcess(0) },
+) {
+    if (env["FM_STOP_WITH_LAUNCHER"]?.toBooleanStrictOrNull() != true) return
+    launcher ?: return
+    launcher.onExit().thenRun {
+        println("filemat.cmd has ended. Stopping ${Props.appName}.")
+        stop()
     }
 }
 
 /**
  * Startup steps before the first native call. Nothing here may load JNA: it unpacks its DLL on first use,
- * to `%TEMP%` when `jna.tmpdir` isn't set yet (test plan B2).
+ * to `%TEMP%` when `jna.tmpdir` isn't set yet.
  */
 internal fun prepareStartup() {
     SerialFilter.install()
@@ -114,7 +134,7 @@ private fun warnIfNotPrivate(folder: File) {
 }
 
 /**
- * Linux stops when it can't restrict a file it just created. Windows only warns (Q33), and so does Linux for files that
+ * Linux stops when it can't restrict a file it just created. Windows only warns, and so does Linux for files that
  * already existed, so a data folder that worked before still starts.
  */
 private fun restrictOrExit(file: File, posixPermissions: String, name: String, exitOnFailure: Boolean) {
@@ -158,7 +178,7 @@ private fun createNativeLibraryFolder(newFolders: List<Path>) {
 }
 
 /**
- * The portable app has no service manager that keeps its output (Q53). Linux keeps logging to stdout only.
+ * The portable app has no service manager that keeps its output. Linux keeps logging to stdout only.
  */
 private fun startLogFile() {
     val folder = Props.configuredDataFolderPath.resolve("logs")

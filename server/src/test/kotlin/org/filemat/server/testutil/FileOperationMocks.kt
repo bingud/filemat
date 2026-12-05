@@ -1,6 +1,8 @@
 package org.filemat.server.testutil
 
+import io.mockk.every
 import io.mockk.mockk
+import org.filemat.server.common.model.Result
 import org.filemat.server.common.State
 import org.filemat.server.module.auth.model.Principal
 import org.filemat.server.module.file.service.EntityService
@@ -27,4 +29,9 @@ class FileOperationMocks(dataFolder: () -> Path) {
     val user = mockk<Principal>(relaxed = true)
     val fileLockService = FileLockService()
     val state by lazy { State(env = emptyMap(), dataFolderPath = dataFolder().toRealPath()) }
+
+    init {
+        // Old entities at a destination or below a deleted folder
+        every { entityService.orphanMissingBelow(any(), any()) } returns Result.ok()
+    }
 }

@@ -7,9 +7,10 @@ import org.filemat.server.common.State
 import org.filemat.server.common.util.getPrincipal
 import org.filemat.server.common.util.measureMillis
 import org.filemat.server.config.Props
-import org.filemat.server.config.auth.endpointAuthMap
+import org.filemat.server.config.auth.AuthenticatedMappingConfig
 import org.filemat.server.module.auth.model.Principal.Companion.getPermissions
 import org.filemat.server.module.permission.model.SystemPermission
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
@@ -17,14 +18,13 @@ import kotlin.system.measureTimeMillis
 
 @Order(3)
 @Component
-class AuthorizationFilter(private val state: State) : OncePerRequestFilter() {
+class AuthorizationFilter(
+    private val state: State,
+    private val mappings: ObjectProvider<AuthenticatedMappingConfig>,
+) : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, filterChain: FilterChain) {
-        val path = request.servletPath
-        val endpoint = endpointAuthMap[path]
-
-        if (endpoint == null) {
-            return filterChain.doFilter(request, response)
-        }
+        // Only `/api` requests get here (UtilityFilter serves the rest). One that no handler answers is checked like any endpoint.
+        val endpoint = mappings.getObject().endpointFor(request)
 
         // Check if user has authorization for secured endpoint
         if (endpoint.authenticated) let {

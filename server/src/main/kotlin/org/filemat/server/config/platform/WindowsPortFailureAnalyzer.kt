@@ -7,7 +7,7 @@ import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 
 /**
- * On Windows, a port that "was already in use" is often reserved by Hyper-V, WSL or Docker instead (§5.4).
+ * On Windows, a port that "was already in use" is often reserved by Hyper-V, WSL or Docker instead.
  * Registered in META-INF/spring.factories, ahead of Spring Boot's own analyzer.
  */
 @Order(Ordered.HIGHEST_PRECEDENCE)

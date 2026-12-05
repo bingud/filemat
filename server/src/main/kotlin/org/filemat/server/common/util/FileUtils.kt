@@ -97,7 +97,7 @@ private fun Path.safeWalk(
 
         // Traverse children if directory. Junctions and mount points look like directories even without following links.
         val isWalkedDirectory = if (followDirectoryLinks) {
-            // A link to a network folder is never followed (§4.3)
+            // A link to a network folder is never followed
             !(Files.isSymbolicLink(this@safeWalk) && reachesNetwork(this@safeWalk)) && Files.isDirectory(this@safeWalk)
         } else {
             Files.isDirectory(this@safeWalk, LinkOption.NOFOLLOW_LINKS) && !LinkInspector.isDirectoryLink(this@safeWalk)
@@ -215,16 +215,16 @@ fun isPathInside(path: Path, root: Path): Boolean {
     val normalizedRoot = root.normalize()
     if (!normalizedPath.startsWith(normalizedRoot)) return false
     if (!Platform.isWindows) return true
-    // Windows `startsWith` ignores case, but a case-sensitive folder can hold both `Share` and `SHARE` (§2.3)
+    // Windows `startsWith` ignores case, but a case-sensitive folder can hold both `Share` and `SHARE`
     return PathPolicy.isKeyWithin(PathPolicy.pathKey(normalizedPath), PathPolicy.pathKey(normalizedRoot))
 }
 
 /**
  * Creates the folder [dest] and the missing folders above it, for a move or copy of [sourceRoot] that rebuilds folders one by one.
  * [source] is the folder within [sourceRoot] that [dest] stands for, or null when it is above it.
- * On Windows each new folder within the tree is made case-sensitive when its source folder is (§2.3), or a folder holding
+ * On Windows each new folder within the tree is made case-sensitive when its source folder is, or a folder holding
  * `a.txt` and `A.txt` would lose one. Folders above it are created plainly.
- * Throws when a folder can't be created or can't be made case-sensitive.
+ * Throws when a folder can't be created, and [CaseSensitiveFolderException] when it can't be made case-sensitive.
  */
 fun createFoldersLike(dest: Path, source: Path?, sourceRoot: Path) {
     if (!Platform.isWindows) {
@@ -242,9 +242,11 @@ private fun createFolderLike(dest: Path, source: Path?, sourceRoot: Path) {
     Files.createDirectory(dest)
     if (source != null && WindowsNative.isCaseSensitiveDirectory(source) == true && WindowsNative.setCaseSensitiveDirectory(dest) != true) {
         runCatching { Files.delete(dest) }
-        throw IOException("A case-sensitive folder can't be created at $dest.")
+        throw CaseSensitiveFolderException(dest)
     }
 }
+
+class CaseSensitiveFolderException(folder: Path) : IOException("A case-sensitive folder can't be created at $folder.")
 
 /**
  * Returns whether moving [source] to [destination] only changes the case of its name (`photo.jpg` to `Photo.jpg`).

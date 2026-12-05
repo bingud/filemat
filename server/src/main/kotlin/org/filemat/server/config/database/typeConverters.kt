@@ -106,8 +106,9 @@ class StringToFilePermissionListConverter : Converter<String, List<FilePermissio
 @Component
 @WritingConverter
 class SystemPermissionToStringConverter : Converter<SystemPermission, String> {
+    // The index, which the reader parses, like the list converters
     override fun convert(source: SystemPermission): String {
-        return Json.encodeToString(source)
+        return source.index.toString()
     }
 }
 
@@ -122,8 +123,9 @@ class StringToSystemPermissionConverter : Converter<String, SystemPermission> {
 @Component
 @WritingConverter
 class FilePermissionToStringConverter : Converter<FilePermission, String> {
+    // The index, which the reader parses, like the list converters
     override fun convert(source: FilePermission): String {
-        return Json.encodeToString(source)
+        return source.index.toString()
     }
 }
 

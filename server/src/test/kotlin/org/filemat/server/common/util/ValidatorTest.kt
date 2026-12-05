@@ -15,9 +15,16 @@ class ValidatorTest {
     inner class Username {
 
         @ParameterizedTest
-        @ValueSource(strings = ["alice", "Alice_01", "a-b", "x", "ü1"])
-        fun `accepts letters, digits, dash and underscore`(name: String) {
+        @ValueSource(strings = ["alice", "Alice_01", "a-b", "x"])
+        fun `accepts ASCII letters, digits, dash and underscore`(name: String) {
             assertNull(Validator.username(name))
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = ["ü1", "аdmin", "名前"])
+        fun `a new name has no other letters, but an existing one still logs in`(name: String) {
+            assertNotNull(Validator.username(name))
+            assertNull(Validator.username(name, existing = true))
         }
 
         @ParameterizedTest

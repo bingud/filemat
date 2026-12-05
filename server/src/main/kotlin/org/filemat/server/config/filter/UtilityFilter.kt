@@ -31,6 +31,14 @@ class UtilityFilter(
 
 
         if (false == request.requestURI.startsWith("/api")) {
+            // Pages and their files are only read. A POST used to get index.html with 200.
+            val isHead = request.method == "HEAD"
+            if (request.method != "GET" && !isHead) {
+                response.status = HttpServletResponse.SC_METHOD_NOT_ALLOWED
+                response.setHeader("Allow", "GET, HEAD")
+                return
+            }
+
             request.setAttribute("path", request.servletPath)
 
             val result: ResponseEntity<Resource> = resourceController.serveStaticFiles(request)
@@ -38,7 +46,11 @@ class UtilityFilter(
             result.headers.forEach { (name, values) ->
                 values.forEach { value -> response.addHeader(name, value) }
             }
-            result.body?.inputStream?.copyTo(response.outputStream)
+            // A file under `_app/immutable` has its content hash in its name, so it never changes: no revalidation on every load
+            if (result.statusCode.is2xxSuccessful && request.servletPath.startsWith(immutablePrefix)) {
+                response.setHeader("Cache-Control", "public, max-age=31536000, immutable")
+            }
+            if (!isHead) result.body?.inputStream?.use { it.copyTo(response.outputStream) }
 
             return
         }
@@ -50,5 +62,9 @@ class UtilityFilter(
         }
 
         filterChain.doFilter(wrappedRequest, response)
+    }
+
+    companion object {
+        const val immutablePrefix = "/_app/immutable/"
     }
 }

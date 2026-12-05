@@ -8,6 +8,7 @@ import org.filemat.server.config.platform.LinkInspector
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.auth.model.Principal
 import org.filemat.server.module.file.model.FilePath
+import org.filemat.server.module.file.service.EntityService
 import org.filemat.server.module.file.service.FileLockService
 import org.filemat.server.module.file.service.LockType
 import org.filemat.server.module.file.service.file.FileService
@@ -34,6 +35,7 @@ class FilesystemCopyService(
     private val logService: LogService,
     private val fileService: FileService,
     private val fileLockService: FileLockService,
+    private val entityService: EntityService,
     private val state: State,
 ) : FilesystemCopyOperations {
 
@@ -95,11 +97,18 @@ class FilesystemCopyService(
             return Result.reject("Cannot copy files into ${Props.appName} data folder.")
         }
 
-        // Cannot copy FROM protected data folder (Read protection)
+        // Cannot copy FROM protected data folder (Read protection). Where the source really is, so a linked folder doesn't lead into it.
         if (isReadDataFolderProtected) {
-            if (state.app.isInDataFolder(canonicalSource.path)) {
+            val realSource = realLocation(canonicalSource.path) ?: return Result.notFound()
+            if (state.app.isInDataFolder(realSource)) {
                 return Result.reject("Cannot copy ${Props.appName} data folder contents.")
             }
+        }
+
+        // The destination is free, so entities at or below it belong to files that are gone. The copies are new files
+        // and must not take them over with their grants and share links.
+        entityService.orphanMissingBelow(canonicalDestination, UserAction.COPY_FILE).let {
+            if (it.isNotSuccessful) return Result.error("Failed to copy file.")
         }
 
         val isFolder = Files.isDirectory(canonicalSource.path, LinkOption.NOFOLLOW_LINKS) && !LinkInspector.isDirectoryLink(canonicalSource.path)
@@ -117,7 +126,7 @@ class FilesystemCopyService(
             )
         }
 
-        return if (failedCount == 0) Result.ok() else failures.toResult("$failedCount items could not be copied.", isSingleFile = !isFolder)
+        return if (failedCount == 0) Result.ok() else failures.toResult(failedItemsSummary(failedCount, "copied"), isSingleFile = !isFolder)
     }
 
     private fun copyRecursiveSafe(
@@ -132,9 +141,11 @@ class FilesystemCopyService(
     ): Int {
         var failedCount = 0
         val sourceFilePath = FilePath.ofAlreadyNormalized(currentSource)
+        // With links on, a path can lead through a linked folder, so it is checked where it really is
+        val realPath = realLocation(currentSource) ?: return 1
 
         // Explicit protection check
-        if (protectedPath != null && currentSource == protectedPath) return 1
+        if (protectedPath != null && realPath.startsWith(protectedPath)) return 1
 
         // Junctions and mount points are skipped: recursing would copy the link target's contents,
         // and Files.copy would make an empty real folder in their place. Symbolic links are copied as links below.
@@ -181,6 +192,8 @@ class FilesystemCopyService(
                     }
                 }
             } catch (e: Exception) {
+                // A folder the account running Filemat can't open
+                if (FileErrors.isAccessDenied(e)) failures.add(FileFailure.COPY_DENIED)
                 return failedCount + 1
             }
 
@@ -190,35 +203,41 @@ class FilesystemCopyService(
             }
 
             // Empty folder, or all children succeeded and already created dest.
+            // A folder no copied file made is checked itself, like a file, so an empty folder the user can't read isn't copied.
+            // A folder with copied files inside isn't: a grant below a folder the user can't read still copies those files.
+            if (Files.notExists(currentDest, LinkOption.NOFOLLOW_LINKS)) {
+                val folderAccessPath = resolvedPath ?: FilePath.ofAlreadyNormalized(realPath)
+                fileService.isAllowedToAccessFile(user = user, canonicalPath = folderAccessPath, ignorePermissions = ignorePermissions).let {
+                    if (it.isNotSuccessful) return failedCount + 1
+                }
+            }
+
             try {
                 if (Files.notExists(currentDest)) {
                     createFoldersLike(currentDest, currentSource, sourceRoot)
                 }
             } catch (e: Exception) {
+                if (e is CaseSensitiveFolderException) failures.add(FileErrors.caseSensitiveFailure(isMove = false))
+            if (FileErrors.isAccessDenied(e) || FileErrors.isCreateBlocked(e)) failures.add(FileFailure.COPY_DENIED)
                 return failedCount + 1
             }
             return failedCount
         }
 
-        if (isSymlink == true) {
-            if (resolvedPath == null) return failedCount + 1
-
-            fileService.isAllowedToAccessFile(
-                user = user,
-                canonicalPath = resolvedPath,
-                ignorePermissions = ignorePermissions
-            ).let {
-                if (it.isNotSuccessful) return failedCount + 1
-            }
-        } else {
-            // Check download/read permission on source file
-            fileService.isAllowedToAccessFile(
-                user = user,
-                canonicalPath = sourceFilePath,
-                ignorePermissions = ignorePermissions
-            ).let {
-                if (it.isNotSuccessful) return failedCount + 1
-            }
+        // Check download/read permission on source file, where it really is.
+        // When links are followed, a file inside a linked folder is reached through the link's path, so it is resolved too (like zips).
+        // A link copied as a link is checked as itself, in its real folder.
+        val accessPath = when {
+            isSymlink == true -> resolvedPath ?: return failedCount + 1
+            copyResolvedSymlinks -> resolvePath(sourceFilePath, followSymlinks = true).valueOrNull ?: return failedCount + 1
+            else -> FilePath.ofAlreadyNormalized(realPath)
+        }
+        fileService.isAllowedToAccessFile(
+            user = user,
+            canonicalPath = accessPath,
+            ignorePermissions = ignorePermissions
+        ).let {
+            if (it.isNotSuccessful) return failedCount + 1
         }
 
         try {
@@ -229,6 +248,8 @@ class FilesystemCopyService(
                 }
             }
         } catch (e: Exception) {
+            if (e is CaseSensitiveFolderException) failures.add(FileErrors.caseSensitiveFailure(isMove = false))
+            if (FileErrors.isAccessDenied(e) || FileErrors.isCreateBlocked(e)) failures.add(FileFailure.COPY_DENIED)
             return failedCount + 1
         }
 
@@ -242,6 +263,18 @@ class FilesystemCopyService(
         if (copyResult.isNotSuccessful) failedCount++
 
         return failedCount
+    }
+
+    /**
+     * Where [path] really is: with links on, its folder resolved and its own name kept, so a link is still itself.
+     * With links off, [path] as it is: the copy was resolved without following any link.
+     * Null when its folder can't be resolved.
+     */
+    private fun realLocation(path: Path): Path? {
+        if (!state.app.followSymlinks) return path
+        val parent = path.parent ?: return path
+        val realParent = resolvePath(FilePath.ofAlreadyNormalized(parent), followSymlinks = true).valueOrNull ?: return null
+        return withRealNames(FilePath.ofAlreadyNormalized(realParent.path.resolve(path.fileName))).path
     }
 
     /**
@@ -267,7 +300,7 @@ class FilesystemCopyService(
     ): Result<Unit> {
         return try {
             try {
-                // Try copying with attributes first. On Windows this keeps the read-only attribute (§6.2).
+                // Try copying with attributes first. On Windows this keeps the read-only attribute.
                 FileErrors.retryWhenInUse {
                     if (copyResolvedSymlinks) {
                         Files.copy(source, dest, StandardCopyOption.COPY_ATTRIBUTES)
@@ -287,6 +320,11 @@ class FilesystemCopyService(
             }
             Result.ok()
         } catch (e: NoSuchFileException) {
+            // Controlled folder access refuses a new file as "not found"
+            if (FileErrors.isCopyBlocked(e, source, dest)) {
+                failures.add(FileFailure.COPY_DENIED)
+                return FileErrors.resultOf(FileFailure.COPY_DENIED)
+            }
             Result.notFound()
         } catch (e: FileAlreadyExistsException) {
             Result.reject("File already exists.")
@@ -295,9 +333,9 @@ class FilesystemCopyService(
                 failures.add(FileFailure.IN_USE)
                 return FileErrors.resultOf(FileFailure.IN_USE)
             }
-            val isPermissionError = e.suppressed.any { it is AccessDeniedException } || e is AccessDeniedException
-            if (isPermissionError) {
-                Result.error("Missing permission to copy file.")
+            if (FileErrors.isAccessDenied(e)) {
+                failures.add(FileFailure.COPY_DENIED)
+                FileErrors.resultOf(FileFailure.COPY_DENIED)
             } else {
                 Result.error("Failed to copy file due to filesystem error.")
             }

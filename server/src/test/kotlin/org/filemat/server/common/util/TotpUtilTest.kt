@@ -1,8 +1,11 @@
 package org.filemat.server.common.util
 
 import com.atlassian.onetime.model.TOTPSecret
+import com.github.f4b6a3.ulid.UlidCreator
+import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /** Verifies the 2FA code check: the current code and one step either side are accepted, nothing else. */
@@ -50,5 +53,34 @@ class TotpUtilTest {
         listOf("", " ", "12345", "1234567", "abcdef").forEach {
             assertFalse(TotpUtil.verify(secret, it), "Expected '$it' to be rejected")
         }
+    }
+
+    @BeforeEach
+    fun forget() = TotpUtil.forgetUsedCodes()
+
+    private fun codeAt(time: Instant) =
+        com.atlassian.onetime.core.TOTPGenerator(clock = java.time.Clock.fixed(time, java.time.ZoneOffset.UTC)).generateCurrent(secret).value
+
+    @Test
+    fun `a code works once per user`() {
+        val user = UlidCreator.getUlid()
+        val now = Instant.now()
+        val code = codeAt(now)
+
+        assertTrue(TotpUtil.verifyOnce(secret, code, user, now))
+        assertFalse(TotpUtil.verifyOnce(secret, code, user, now), "the same code again")
+        assertFalse(TotpUtil.verifyOnce(secret, code, user, now.plusSeconds(30)), "still valid for clock drift, but used")
+        // Another user's codes are their own
+        assertTrue(TotpUtil.verifyOnce(secret, code, UlidCreator.getUlid(), now))
+    }
+
+    @Test
+    fun `after a code, an older one is refused and the next one works`() {
+        val user = UlidCreator.getUlid()
+        val now = Instant.now()
+
+        assertTrue(TotpUtil.verifyOnce(secret, codeAt(now), user, now))
+        assertFalse(TotpUtil.verifyOnce(secret, codeAt(now.minusSeconds(30)), user, now))
+        assertTrue(TotpUtil.verifyOnce(secret, codeAt(now.plusSeconds(30)), user, now.plusSeconds(30)))
     }
 }

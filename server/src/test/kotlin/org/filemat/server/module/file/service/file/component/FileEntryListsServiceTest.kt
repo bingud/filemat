@@ -3,12 +3,20 @@ package org.filemat.server.module.file.service.file.component
 import org.filemat.server.testutil.symlinkOrSkip
 import io.mockk.every
 import io.mockk.mockk
+import com.github.f4b6a3.ulid.UlidCreator
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.module.auth.model.Principal
 import org.filemat.server.module.file.model.FilePath
+import org.filemat.server.module.file.model.FileMetadata
+import org.filemat.server.module.file.model.FilesystemEntity
+import org.filemat.server.config.platform.PathPolicy
+import org.filemat.server.module.file.service.EntityService
+import org.filemat.server.module.file.service.filesystem.FilesystemService
+import org.filemat.server.module.permission.model.FilePermission
+import org.filemat.server.module.permission.service.EntityPermissionService
 import org.filemat.server.module.file.model.FileType
 import org.filemat.server.module.file.model.FullFileMetadata
 import org.filemat.server.module.file.service.FileLockService
@@ -219,4 +227,44 @@ class FileEntryListsServiceTest {
         permissions = emptyList(),
         isSaved = null,
     )
+
+    /** The permitted list of one file with a READ grant, where the block rules answer [blockRules] */
+    private fun permittedListWith(blockRules: Result<Unit>): List<FullFileMetadata> {
+        val file = Files.writeString(tempDir.resolve("report.txt"), "x")
+        val entityId = UlidCreator.getUlid()
+        val entityService = mockk<EntityService>()
+        val entityPermissionService = mockk<EntityPermissionService>()
+        val filesystemService = mockk<FilesystemService>()
+        every { entityPermissionService.getPermittedEntities(user) } returns listOf(entityId to setOf(FilePermission.READ))
+        every { entityService.getById(entityId, any()) } returns Result.ok(
+            FilesystemEntity(entityId = entityId, path = file.toString(), fileKey = null, isFilesystemSupported = true, ownerId = null, pathKey = PathPolicy.pathKey(file.toString()))
+        )
+        every { filesystemService.getMetadata(any()) } returns FileMetadata(
+            path = file.toString(), modifiedDate = 1, createdDate = 1, fileType = FileType.FILE, size = 1, isExecutable = false, isWritable = true,
+        )
+        // Only the block rules: the grant was already found by getPermittedEntities
+        every { fileService.isAllowedToAccessFile(user, any(), true) } returns blockRules
+        val service = FileEntryListsService(
+            fileLockService = FileLockService(),
+            fileService = fileService,
+            fileShareService = mockk(relaxed = true),
+            entityService = entityService,
+            filesystemService = filesystemService,
+            savedFileService = mockk(relaxed = true),
+            entityPermissionService = entityPermissionService,
+            state = state,
+        )
+        return service.getPermittedFileList(user).value
+    }
+
+    @Test
+    fun `the permitted files list leaves out a file the user can no longer open`() {
+        // The user has a grant on the file, and the admin then hid or stopped exposing its folder
+        assertEquals(emptyList<FullFileMetadata>(), permittedListWith(Result.reject("This file is not exposed.")))
+    }
+
+    @Test
+    fun `the permitted files list shows a file the block rules allow`() {
+        assertEquals(1, permittedListWith(Result.ok()).size)
+    }
 }

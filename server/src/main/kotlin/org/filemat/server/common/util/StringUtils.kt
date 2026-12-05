@@ -20,9 +20,21 @@ object StringUtils {
         .joinToString("")
 
     /**
-     * Serialize email aliases
+     * An e-mail address as it is stored and looked up: trimmed, the domain lowercased, the rest as typed.
+     * Domains ignore case; the part before the `@` is the mail server's to read, so dots and `+tags` stay.
      */
     fun normalizeEmail(email: String): String {
+        val trimmed = email.trim()
+        val at = trimmed.lastIndexOf('@')
+        if (at < 0) return trimmed
+        return trimmed.substring(0, at + 1) + trimmed.substring(at + 1).lowercase(java.util.Locale.ROOT)
+    }
+
+    /**
+     * How admin user creation rewrote addresses in older versions: dots dropped for Gmail, `+tags` dropped for every domain.
+     * Only for finding accounts made that way at login, since their owners were given the address as typed.
+     */
+    fun legacyRewrittenEmail(email: String): String {
         val domain = email.substringAfter("@")
         val local = email.substringBefore("@")
 

@@ -1,4 +1,8 @@
 -- SQLITE SCHEMA
+--
+-- The newest schema. A new database is created from this file and marked as migrated to the newest version, so no migration runs on it.
+-- Every schema change goes in a new migration (db.migration) and here. MigrationChainTest checks that both give the same database.
+-- An existing database never runs this file (DatabaseSetup), see sqlite-schema-legacy.sql.
 
 CREATE TABLE IF NOT EXISTS users (
     user_id TEXT PRIMARY KEY,
@@ -11,7 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
     mfa_totp_required INTEGER NOT NULL,
     created_date INTEGER NOT NULL,
     last_login_date INTEGER,
-    is_banned INTEGER NOT NULL
+    is_banned INTEGER NOT NULL,
+    home_folder_path TEXT DEFAULT NULL
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
@@ -45,12 +50,15 @@ CREATE INDEX IF NOT EXISTS idx_permissions_role_id ON permissions(role_id);
 CREATE TABLE IF NOT EXISTS files (
     entity_id TEXT PRIMARY KEY,
     path TEXT,
-    inode INTEGER,
     is_filesystem_supported INTEGER NOT NULL,
     owner_user_id TEXT,
+    path_key TEXT,
+    file_key TEXT,
     FOREIGN KEY (owner_user_id) REFERENCES users(user_id) ON DELETE SET NULL
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path ON files(path);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_files_path_key ON files(path_key);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_files_file_key ON files(file_key);
 
 CREATE TABLE IF NOT EXISTS auth_token (
     auth_token TEXT PRIMARY KEY,
@@ -74,10 +82,10 @@ CREATE TABLE IF NOT EXISTS log (
     initiator_user_id TEXT,
     initiator_ip TEXT,
     target_id TEXT,
-    metadata TEXT,
-    FOREIGN KEY (initiator_user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    metadata TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_log_initiator_user_id ON log(initiator_user_id);
+CREATE INDEX IF NOT EXISTS idx_log_created_date ON log(created_date);
 
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -94,6 +102,7 @@ CREATE TABLE IF NOT EXISTS shared_files (
     max_age INTEGER NOT NULL,
     is_password INTEGER NOT NULL,
     password TEXT,
+    pathname TEXT,
     FOREIGN KEY (file_id) REFERENCES files(entity_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 ) STRICT;

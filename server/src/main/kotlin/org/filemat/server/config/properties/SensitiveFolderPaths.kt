@@ -43,7 +43,7 @@ class SensitiveFolderPaths(private val state: State) {
     }
 
     companion object {
-        private val posixList = listOf(
+        internal val posixList = listOf(
             "/etc/shadow",           // Contains password hashes (non-readable without proper rights)
             "/etc/sudoers",          // Critical for controlling sudo access
             "/etc/ssh",              // Houses SSH configuration and host keys
@@ -56,10 +56,31 @@ class SensitiveFolderPaths(private val state: State) {
             "/var/lib/postgresql",   // PostgreSQL data files, if applicable
             "/var/lib/docker",       // Docker’s internal data and images
             "/var/run/docker.sock",  // Docker socket, which can grant root-equivalent access
+            // What the Windows list blocks in each profile, and the kernel's views of the running system
+            "/proc",                 // Every process's environment (`/proc/self/environ` is Filemat's own) and a link to its root
+            "/sys",
+            "/etc/letsencrypt",      // Certificate private keys
+            "/home/*/.aws",          // Cloud and container credentials
+            "/home/*/.azure",
+            "/home/*/.kube",
+            "/home/*/.docker",
+            "/home/*/.git-credentials", // Saved passwords of Git and other tools
+            "/home/*/.netrc",
+            "/home/*/.bash_history", // Command history, which can hold typed secrets
+            "/home/*/.zsh_history",
+            "/home/*/.local/share/keyrings", // Saved passwords of the desktop
+            "/home/*/.mozilla",      // Browser and mail profiles with saved passwords and cookies
+            "/home/*/.thunderbird",
+            "/home/*/.config/google-chrome",
+            "/home/*/.config/chromium",
+            "/home/*/.config/microsoft-edge",
+            "/home/*/.config/BraveSoftware",
+            "/home/*/.config/vivaldi",
+            "/home/*/.config/opera",
         )
 
         /**
-         * Windows list (§4.1). Only parts of AppData are blocked: credentials, keys and browser profiles (Q60).
+         * Windows list. Only parts of AppData are blocked: credentials, keys and browser profiles.
          */
         internal fun windowsList(folders: WindowsSystemFolders): List<String> {
             val system = folders.systemRoot

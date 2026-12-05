@@ -1,5 +1,7 @@
 package db.migration
 
+import org.filemat.server.config.database.Migration
+
 import java.sql.Statement
 
 class V8__user_delete_fk_updates : Migration() {

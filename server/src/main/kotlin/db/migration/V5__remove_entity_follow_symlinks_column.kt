@@ -1,5 +1,7 @@
 package db.migration
 
+import org.filemat.server.config.database.Migration
+
 import org.filemat.server.common.util.parseUlidOrNull
 import org.filemat.server.module.permission.model.SystemPermission
 import org.filemat.server.module.permission.model.serialize

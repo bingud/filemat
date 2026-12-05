@@ -26,7 +26,12 @@ class SettingService(
     private val state: State,
 ) {
 
-    fun set_uploadFolderPath(user: Principal, rawNewPath: FilePath): Result<FilePath> {
+    /**
+     * Upload folder after a change. [warning] says why the uploads in progress didn't move: they start over.
+     */
+    data class UploadFolderChange(val path: FilePath, val warning: String? = null)
+
+    fun set_uploadFolderPath(user: Principal, rawNewPath: FilePath): Result<UploadFolderChange> {
         tusService.uploadLock.writeLock().withLock {
             val oldPath = FilePath.of(state.app.uploadFolderPath)
 
@@ -35,7 +40,7 @@ class SettingService(
                 if (result.isNotSuccessful) return Result.reject("Upload folder: ${result.error}")
                 FilePath.ofAlreadyNormalized(result.value)
             }
-            if (newPath.pathKey == oldPath.pathKey) return Result.ok(newPath)
+            if (newPath.pathKey == oldPath.pathKey) return Result.ok(UploadFolderChange(newPath))
 
             db_setSetting(Props.Settings.uploadFolderPath, newPath.pathString).let {
                 if (it.isNotSuccessful) return it.cast()
@@ -64,8 +69,9 @@ class SettingService(
             }
 
             if (!tusService.initializeTusService()) return Result.error("Upload folder was changed. Failed to start upload service.")
-            if (moved.isNotSuccessful) return Result.error("Upload folder was changed. Uploads in progress stay in $oldPath: ${moved.errorOrNull ?: ""}")
-            return Result.ok(newPath)
+            // The change itself worked. tus starts on the new folder, so uploads in progress left in the old one answer 404 and start over.
+            val warning = if (moved.isNotSuccessful) "Uploads in progress will start over. ${moved.errorOrNull ?: ""}".trim() else null
+            return Result.ok(UploadFolderChange(newPath, warning))
         }
     }
 
@@ -170,7 +176,7 @@ class SettingService(
 
     fun removeSetting(name: String): Result<Unit> {
         return try {
-            settingRepository.getSetting(name)
+            settingRepository.removeSetting(name)
             Result.ok(Unit)
         } catch (e: Exception) {
             logService.error(

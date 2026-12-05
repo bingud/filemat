@@ -38,6 +38,12 @@ class LoginService(
 
     private val tempTokenExpirationSeconds = 600
 
+    /**
+     * A hash an unknown username's password is checked against, so a login takes as long whether the account exists or not.
+     * Made with the configured encoder on first use, so it costs what a real check costs. Nothing matches it.
+     */
+    private val dummyPasswordHash by lazy { passwordEncoder.encode(StringUtils.randomString(64)) }
+
     // Cache for temp login tokens
     val loginTokenCache = Caffeine.newBuilder()
         .expireAfterWrite(tempTokenExpirationSeconds.toLong(), TimeUnit.SECONDS)
@@ -77,12 +83,13 @@ class LoginService(
         // Check existing user account
         val user = let {
             val res: Result<User> = if (username!!.contains("@")) {
-                userService.getUserByEmail(username, UserAction.LOGIN)
+                userService.getUserByLoginEmail(username, UserAction.LOGIN)
             } else {
                 userService.getUserByUsername(username, UserAction.LOGIN)
             }
 
             if (res.notFound) {
+                passwordEncoder.matches(password, dummyPasswordHash)
                 loginLog(LogLevel.WARN, "Failed login - Invalid account", "Account does not exist.", meta, ip)
                 return unauthenticated("Password is incorrect.", "incorrect-password")
             }
@@ -183,7 +190,7 @@ class LoginService(
                 return bad(it, "email-invalid")
             }
         } else {
-            Validator.username(username)?.let {
+            Validator.username(username, existing = true)?.let {
                 loginLog(LogLevel.WARN, "Failed login - Invalid username", it, meta, ip)
                 return bad(it, "username-invalid")
             }
@@ -204,6 +211,9 @@ class LoginService(
         loginToken: String,
         totp: String,
         userAgent: String,
+        ip: String,
+        meta: Map<String, String>,
+        now: Long,
         response: HttpServletResponse
     ): ResponseEntity<String> {
         val userId = loginTokenCache.getIfPresent(loginToken) ?: return unauthenticated("Login expired.", "login-expired")
@@ -224,11 +234,12 @@ class LoginService(
         val totpSecretString = user.mfaTotpSecret ?: return internal("Failed to verify 2FA.")
 
         val totpSecret = TOTPSecret.fromBase32EncodedString(totpSecretString)
+        val userMeta = meta + mapOf("target-userId" to user.userId.toString(), "target-username" to user.username)
 
         // Verify 2FA code
-        val isValid = TotpUtil.verify(totpSecret, totp)
+        val isValid = TotpUtil.verifyOnce(totpSecret, totp, user.userId)
         if (!isValid) {
-            loginLog(LogLevel.WARN, "Failed login - Incorrect 2FA", "", mapOf("target-userId" to user.userId.toString(), "target-username" to user.username), "unknown")
+            loginLog(LogLevel.WARN, "Failed login - Incorrect 2FA", "", userMeta, ip)
             return bad("2FA code is incorrect.", "invalid-totp")
         }
 
@@ -238,8 +249,8 @@ class LoginService(
             return@let result.value
         }
 
-        val cookie = authTokenService.createCookie(token.authToken, token.maxAge)
-        response.addCookie(cookie)
+        // Like a login without 2FA: cookie, audit row and last login date
+        handleSuccessfulLogin(response = response, user = user, token = token, meta = userMeta, ip = ip, now = now)
 
         loginTokenCache.invalidate(loginToken)
 
@@ -248,7 +259,7 @@ class LoginService(
 
     private fun createLoginTokenCookie(token: String): Cookie {
         return Cookie(Props.Cookies.tempLoginToken, token).apply {
-            secure = true
+            secure = isCurrentRequestHttps()
             isHttpOnly = true
             path = "/"
             maxAge = tempTokenExpirationSeconds
