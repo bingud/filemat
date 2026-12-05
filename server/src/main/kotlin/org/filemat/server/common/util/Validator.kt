@@ -14,12 +14,17 @@ object Validator {
         return null
     }
 
-    fun username(u: String): String? {
+    /**
+     * A new or changed username: ASCII letters, digits, `-` and `_`, like the web, so `аdmin` (Cyrillic а) can't pass for `admin`.
+     * [existing] is for a login: names made before this rule may have any letters, and still log in.
+     */
+    fun username(u: String, existing: Boolean = false): String? {
         if (u.isBlank()) return "Username is blank."
         if (u.length > 48) return "Username is too long."
 
         u.forEach { c ->
-            if (!c.isLetterOrDigit() && c != '-' && c != '_') return "Username contains invalid characters."
+            val allowed = if (existing) c.isLetterOrDigit() else (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9')
+            if (!allowed && c != '-' && c != '_') return "Username contains invalid characters."
         }
 
         return null

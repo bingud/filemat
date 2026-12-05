@@ -1,5 +1,7 @@
 package org.filemat.server.module.sharedFile.service
 
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import com.github.benmanes.caffeine.cache.Caffeine
 import org.filemat.server.common.State
 import com.github.f4b6a3.ulid.Ulid
@@ -14,6 +16,7 @@ import org.filemat.server.common.util.*
 import org.filemat.server.common.util.dto.ArgonHash
 import org.filemat.server.module.auth.model.Principal
 import org.filemat.server.module.auth.model.Principal.Companion.hasPermission
+import org.filemat.server.module.auth.service.AuthService
 import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.file.service.EntityService
 import org.filemat.server.module.file.service.file.FileService
@@ -39,8 +42,15 @@ class FileShareService(
     private val passwordEncoder: PasswordEncoder,
     private val state: State,
     private val rateLimiter: RateLimiter,
+    @Lazy private val authService: AuthService,
 ) {
     private final val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // ShareId  ->  whether its sharer may still share the file. Short, so a removed right stops the link soon.
+    private val sharerAllowedCache = Caffeine.newBuilder()
+        .expireAfterWrite(sharerCheckSeconds, TimeUnit.SECONDS)
+        .maximumSize(100_000)
+        .build<String, Boolean>()
 
     // ShareToken  ->  ShareId
     private val tokenMap = Caffeine.newBuilder()
@@ -145,10 +155,14 @@ class FileShareService(
                 it.value
             }
 
-        fileService.isAllowedToAccessFile(principal, FilePath.of(entity.path!!))
-            .let {
-                if (it.isNotSuccessful) return it.cast()
-            }
+        // A share whose file is gone (its entity has no path, or nothing is there) can still be deleted by its owner
+        val path = entity.path?.let { FilePath.of(it) }
+        if (path != null && Files.exists(path.path, LinkOption.NOFOLLOW_LINKS)) {
+            fileService.isAllowedToAccessFile(principal, path)
+                .let {
+                    if (it.isNotSuccessful) return it.cast()
+                }
+        }
 
         val canManageAll = principal.hasPermission(state, SystemPermission.MANAGE_ALL_FILE_SHARES)
 
@@ -189,13 +203,36 @@ class FileShareService(
         }
     }
 
+    companion object {
+        /** How long a check of the sharer's rights is reused */
+        const val sharerCheckSeconds = 15L
+
+        /** Random part of a share ID: 22 characters of 62, about 131 bits */
+        const val randomIdLength = 22
+        const val maxPrefixLength = 64
+
+        /**
+         * A new share ID: random, with the readable [prefix] the user typed in front, if any.
+         * Without a password the ID is what opens the share, so a word alone (`photos`) would be guessable.
+         */
+        fun newShareId(prefix: String?): Result<String> {
+            val trimmed = prefix?.trim().orEmpty()
+            if (trimmed.length > maxPrefixLength) return Result.reject("The link name can be $maxPrefixLength characters at most.")
+            val random = StringUtils.randomString(randomIdLength)
+            return Result.ok(if (trimmed.isEmpty()) random else "${encodePathSegment(trimmed)}-$random")
+        }
+    }
+
     fun createShare(
         principal: Principal,
         rawPath: FilePath,
         sharePath: String,
-        password: ArgonHash?,
+        rawPassword: String?,
         maxAge: Long?
     ): Result<FileShare> {
+        // An empty password would make a "protected" share anyone can open
+        if (rawPassword != null && rawPassword.isBlank()) return Result.reject("The share password can't be empty.")
+
         val canonicalResult = resolvePath(rawPath, state.app.followSymlinks)
         val canonicalPath = canonicalResult.let {
             if (it.isNotSuccessful) return canonicalResult.cast()
@@ -207,14 +244,24 @@ class FileShareService(
             if (it.isNotSuccessful) return it.cast()
         }
 
-        // Check if share ID is taken
-        getSharesByShareId(sharePath, UserAction.SHARE_FILE)
-            .let {
-                if (it.hasError) return Result.error("Failed to check if share link is already used.")
-
-                if (it.valueOrNull?.isExpired() == true) return@let
-                if (it.valueOrNull != null) return Result.reject("This share link is already used.")
+        // Check if share ID is taken. An expired share keeps its row until the cleanup, so it is deleted here to free the ID.
+        val existingShare = try {
+            fileShareRepository.getSharesByShareId(sharePath)
+        } catch (e: Exception) {
+            logService.error(
+                type = LogType.SYSTEM,
+                action = UserAction.SHARE_FILE,
+                description = "Failed to get file share from the database by share ID.",
+                message = e.stackTraceToString(),
+            )
+            return Result.error("Failed to check if share link is already used.")
+        }
+        if (existingShare != null) {
+            if (!existingShare.isExpired()) return Result.reject("This share link is already used.")
+            db_deleteShare(existingShare.shareId, existingShare.fileId, UserAction.SHARE_FILE).let {
+                if (it.isNotSuccessful) return it.cast()
             }
+        }
 
         // Get entity
         fileService.ensureEntityIndexed(
@@ -229,6 +276,9 @@ class FileShareService(
             if (it.isNotSuccessful) return it.cast()
             it.value
         }
+
+        // Hashed only now: a refused request must not cost an Argon2 hash
+        val password = rawPassword?.let { ArgonHash(passwordEncoder.encode(it)) }
 
         val share = FileShare(
             shareId = sharePath,
@@ -297,7 +347,8 @@ class FileShareService(
 
         val canManageAll = principal.hasPermission(state, SystemPermission.MANAGE_ALL_FILE_SHARES)
 
-        val entityId = entityService.getEntityIdByPath(rawPath, UserAction.GET_FILE_SHARES).let {
+        // Shares are made on the resolved file, so they are looked up there too
+        val entityId = entityService.getEntityIdByPath(canonicalPath, UserAction.GET_FILE_SHARES).let {
             if (it.notFound) return Result.ok(emptyList())
             if (it.isNotSuccessful) return it.cast()
             it.value
@@ -406,7 +457,52 @@ class FileShareService(
             return Result.reject("File does not exist, or your login expired.")
         }
 
+        // The same answer as a missing share, so a link doesn't tell why it stopped
+        if (!isSharerStillAllowed(share, userAction)) return Result.reject("File does not exist, or your login expired.")
+
         return shareResult
+    }
+
+    /**
+     * Whether the user who made [share] may still share its file: not banned, and still allowed to read and share it.
+     * A link stops working once a permission, role or `SHARE` right is taken away, within [sharerCheckSeconds].
+     * A file that is gone is left to the caller, which answers "not found" as before. A failed lookup refuses the link and is tried again next time.
+     */
+    private fun isSharerStillAllowed(share: FileShare, userAction: UserAction): Boolean {
+        sharerAllowedCache.getIfPresent(share.shareId)?.let { return it }
+        return when (checkSharer(share, userAction)) {
+            SharerCheck.ALLOWED -> true.also { sharerAllowedCache.put(share.shareId, true) }
+            SharerCheck.DENIED -> false.also { sharerAllowedCache.put(share.shareId, false) }
+            SharerCheck.FILE_GONE -> true
+            SharerCheck.FAILED -> false
+        }
+    }
+
+    private enum class SharerCheck { ALLOWED, DENIED, FILE_GONE, FAILED }
+
+    private fun checkSharer(share: FileShare, userAction: UserAction): SharerCheck {
+        val sharer = authService.getPrincipalByUserId(share.userId, cacheInMemory = true)
+        if (sharer.notFound) return SharerCheck.DENIED
+        if (sharer.isNotSuccessful) return SharerCheck.FAILED
+        if (sharer.value.isBanned) return SharerCheck.DENIED
+
+        val entity = entityService.getById(share.fileId, userAction)
+        if (entity.notFound) return SharerCheck.FILE_GONE
+        if (entity.isNotSuccessful) return SharerCheck.FAILED
+        val path = entity.value.path ?: return SharerCheck.FILE_GONE
+
+        val canonicalPath = resolvePath(FilePath.of(path), state.app.followSymlinks)
+        if (canonicalPath.notFound) return SharerCheck.FILE_GONE
+        if (canonicalPath.hasError) return SharerCheck.FAILED
+        if (canonicalPath.isNotSuccessful) return SharerCheck.DENIED
+
+        val allowed = fileService.isAllowedToShareFile(sharer.value, canonicalPath.value)
+        return when {
+            allowed.isSuccessful -> SharerCheck.ALLOWED
+            allowed.notFound -> SharerCheck.FILE_GONE
+            allowed.hasError -> SharerCheck.FAILED
+            else -> SharerCheck.DENIED
+        }
     }
 
     @Serializable

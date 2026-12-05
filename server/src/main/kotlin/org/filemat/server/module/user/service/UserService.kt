@@ -8,6 +8,7 @@ import org.filemat.server.common.model.cast
 import org.filemat.server.common.model.onFailure
 import org.filemat.server.common.model.toResult
 import org.filemat.server.common.util.TotpUtil
+import org.filemat.server.common.util.StringUtils
 import org.filemat.server.common.util.Validator
 import org.filemat.server.common.util.dto.ArgonHash
 import org.filemat.server.common.util.dto.RequestMeta
@@ -53,7 +54,7 @@ class UserService(
 
         if (user.mfaTotpStatus) {
             val secret = TOTPSecret.fromBase32EncodedString(user.mfaTotpSecret ?: return Result.error("Server failed to load 2FA secret."))
-            val mfaMatches = TotpUtil.verify(secret, mfaTotp ?: return Result.reject("2FA code is missing."))
+            val mfaMatches = TotpUtil.verifyOnce(secret, userId = user.userId, totp = mfaTotp ?: return Result.reject("2FA code is missing."))
             if (mfaMatches == false) return Result.reject("2FA code is incorrect.")
         }
 
@@ -103,7 +104,9 @@ class UserService(
         return Result.ok(newPath.pathString)
     }
 
-    fun changeEmail(meta: RequestMeta, email: String): Result<Unit> {
+    fun changeEmail(meta: RequestMeta, rawEmail: String): Result<Unit> {
+        // Stored as typed, with the domain lowercased
+        val email = StringUtils.normalizeEmail(rawEmail)
         Validator.email(email)
             ?.let { return Result.reject(it) }
 
@@ -229,6 +232,21 @@ class UserService(
             )
             return Result.error("Failed to load user.")
         }
+    }
+
+    /**
+     * The account a login names by e-mail. Tried in order: the address as stored now (domain lowercased),
+     * as typed (an account stored before, with capitals in its domain), and as admin user creation rewrote it in older versions
+     * (Gmail dots and `+tags` dropped), so those accounts still log in with the address they were given.
+     */
+    fun getUserByLoginEmail(typed: String, userAction: UserAction?): Result<User> {
+        val normalized = StringUtils.normalizeEmail(typed)
+        val candidates = listOf(normalized, typed.trim(), StringUtils.legacyRewrittenEmail(normalized), StringUtils.legacyRewrittenEmail(typed.trim())).distinct()
+        for (candidate in candidates) {
+            val result = getUserByEmail(candidate, userAction)
+            if (!result.notFound) return result
+        }
+        return Result.notFound()
     }
 
     fun getUserByEmail(email: String, userAction: UserAction?): Result<User> {

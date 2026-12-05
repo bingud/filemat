@@ -24,6 +24,8 @@ import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -265,6 +267,8 @@ class EntityService(
                     it.value
                 }.sortedBy { it.pathKey?.length }
                 val depth = PathPolicy.segments(path.pathKey).size
+                val movedIds = entities.mapTo(HashSet()) { it.entityId }
+                val orphaned = mutableListOf<FilesystemEntity>()
 
                 // move entities
                 data class NewPair(val entity: FilesystemEntity, val newEntity: FilesystemEntity)
@@ -274,6 +278,17 @@ class EntityService(
                     val keySuffix = PathPolicy.segments(entity.pathKey.orEmpty()).drop(depth)
                     val newEntityPath = newPath?.let { PathPolicy.join(PathPolicy.segments(it.pathString) + suffix) }
                     val newEntityKey = newPath?.let { PathPolicy.join(PathPolicy.segments(it.pathKey) + keySuffix) }
+
+                    // A file deleted outside Filemat keeps its entity and key. The file has just been moved onto a free path,
+                    // so another entity at the new key is stale and loses its path, or the unique key would fail the move.
+                    if (newEntityKey != null && newEntityKey != entity.pathKey) {
+                        entityRepository.getByPathKey(newEntityKey)
+                            ?.takeIf { it.entityId !in movedIds }
+                            ?.let { stale ->
+                                entityRepository.updatePath(stale.entityId, null, null)
+                                orphaned += stale
+                            }
+                    }
 
                     updatePath(entity.entityId, newEntityPath, entity, userAction, updateEntityMap = false, newPathKey = newEntityKey).let {
                         if (it.isNotSuccessful) {
@@ -301,6 +316,11 @@ class EntityService(
                     .registerSynchronization(object : TransactionSynchronization {
                         override fun afterCommit() {
                             mapLock.write {
+                                // Before the moved entities take their keys in the cache
+                                orphaned.forEach { stale ->
+                                    map_put(entity = stale.copy(path = null, pathKey = null), lock = false)
+                                    updatePermissionPath(entity = stale, newPathKey = null)
+                                }
                                 newEntities.forEach { entity: NewPair ->
                                     map_put(entity = entity.newEntity, lock = false)
                                     updatePermissionPath(entity = entity.entity, newPathKey = entity.newEntity.pathKey)
@@ -310,13 +330,19 @@ class EntityService(
                     })
                 Result.ok()
             }!!
-        }.getOrElse {
+        }.getOrElse { e ->
+            logService.error(
+                type = LogType.SYSTEM,
+                action = userAction,
+                description = "Failed to move file in database.",
+                message = "Path: [${path.pathString}]\nNew path: [${newPath?.pathString}]\n${e.stackTraceToString()}",
+            )
             Result.error("Failed to move file.")
         }
     }
 
     /**
-     * Reads the file key again after Filemat moved a file, because a move to another volume gives the file a new key (§3.4).
+     * Reads the file key again after Filemat moved a file, because a move to another volume gives the file a new key.
      * Keeps the stored key when the file can't be read.
      */
     private fun db_refreshFileKey(entity: FilesystemEntity, apiPath: String, userAction: UserAction): Result<FilesystemEntity> {
@@ -344,6 +370,31 @@ class EntityService(
             )
             return Result.error("Failed to update file key in database.")
         }
+    }
+
+    /**
+     * Takes the path from each entity at or below [path] whose file is gone. Used where Filemat itself puts new files on a free path
+     * (copy, move) and after it deletes a folder: otherwise the first new file on such a path would take the old entity over,
+     * with its grants and share links. Files changed outside Filemat still follow their path.
+     *
+     * The entities keep their file keys, so a file of theirs that turns up again is found again by its key.
+     * An entity whose file still exists, or can't be checked, is kept.
+     */
+    fun orphanMissingBelow(path: FilePath, userAction: UserAction): Result<Unit> = withEntityRepairLock {
+        val entities = getAllByPathPrefix(path.pathKey, userAction).let {
+            if (it.isNotSuccessful) return@withEntityRepairLock it.cast()
+            it.value
+        }
+
+        for (entity in entities) {
+            val entityPath = entity.path?.let { runCatching { PathPolicy.parse(it) }.getOrNull() } ?: continue
+            if (!Files.notExists(entityPath, LinkOption.NOFOLLOW_LINKS)) continue
+
+            updatePath(entityId = entity.entityId, newPath = null, existingEntity = entity, userAction = userAction).let {
+                if (it.isNotSuccessful) return@withEntityRepairLock it
+            }
+        }
+        Result.ok()
     }
 
     fun getAllByPathPrefix(prefixKey: String, userAction: UserAction): Result<List<FilesystemEntity>> {
@@ -458,6 +509,9 @@ class EntityService(
             } else {
                 entityPermissionService.memory_removeEntity(entity.pathKey, entity.entityId)
             }
+        } else if (newPathKey != null) {
+            // An orphaned entity that is found again: its grants left the tree with its path
+            entityPermissionService.memory_loadEntity(newPathKey, entity.entityId)
         }
     }
 

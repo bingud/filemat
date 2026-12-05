@@ -22,6 +22,7 @@ import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.savedFile.SavedFileService
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.stereotype.Service
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -170,22 +171,20 @@ class FileFolderEntriesService(
 
             // Check folder permissions
             if (!Files.isExecutable(canonicalPath.path)) {
-                return Result.error("Missing permission to open this folder.")
+                return Result.forbidden("Missing permission to open this folder.")
             }
 
             // List entries
             val entries: List<Path> = Files.newDirectoryStream(canonicalPath.path).use { it.toList() }
 
-            val files: List<FileMetadata> = entries.map { path: Path ->
-                val entryPath = FilePath.ofAlreadyNormalized(path)
-                return@map filesystemService.getMetadata(entryPath)
-                    ?: throw IllegalStateException("Metadata object was null for a known file.")
-
+            // An entry that can't be read anymore (deleted since it was listed) is left out
+            val files: List<FileMetadata> = entries.mapNotNull { path: Path ->
+                filesystemService.getMetadata(FilePath.ofAlreadyNormalized(path))
             }
 
             return files.toResult()
         } catch (e: AccessDeniedException) {
-            return Result.error("Access to folder was denied.")
+            return Result.forbidden("Missing permission to open this folder.")
         } catch (e: Exception) {
             logService.error(
                 type = LogType.SYSTEM,

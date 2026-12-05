@@ -162,7 +162,7 @@ class SafeWalkTest {
     fun `measureFolderContents fails when the root read lock cannot be obtained`() {
         val root = Files.createDirectory(tempDir.resolve("locked"))
         Files.writeString(root.resolve("a.txt"), "aa")
-        val locks = FileLockService()
+        val locks = FileLockService(waitMillis = 0)
         val writeLock = locks.getLock(root, LockType.WRITE)
         assertTrue(writeLock.successful)
 

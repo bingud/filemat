@@ -2,7 +2,11 @@ package org.filemat.server.module.file.service
 
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
+import org.filemat.server.common.util.localDrivePath
+import org.filemat.server.common.util.reachesNetwork
+import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.unixNow
+import org.filemat.server.common.util.withRealNames
 import org.filemat.server.config.Props
 import org.filemat.server.config.platform.FileIdentity
 import org.filemat.server.config.platform.PathPolicy
@@ -16,6 +20,8 @@ import org.filemat.server.module.log.model.LogType
 import org.filemat.server.module.log.service.LogService
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.nio.file.Path
 import kotlin.system.exitProcess
 
@@ -38,8 +44,7 @@ class FileVisibilityService(
     fun initialize() {
         println("Loading file visibility configurations...\n")
 
-        // Hide authentication code file
-        hiddenFileTrie.insert(PathPolicy.pathKey(Props.authCodeFile), true)
+        loadHiddenFiles()
 
         val visibilityData = runCatching { fileVisibilityRepository.getAll() }
             .onFailure {
@@ -60,13 +65,30 @@ class FileVisibilityService(
         }
 
         visibilityData.filter { it.isExposed }.forEach { warnIfUnstableMount(it.path) }
-
-        // Insert true because VisibilityTrie returns false by default
-        state.app.hiddenFolders.forEach { hiddenFileTrie.insert(PathPolicy.pathKey(it), true) }
+        // Rules saved by older versions could go through a link or a short name
+        visibilityData.forEach { rule -> rulePathProblem(rule.path)?.let { println("\nWARNING: the rule for ${rule.path} never matches. $it") } }
     }
 
     /**
-     * Whether a path is one of the system files at the root of a drive, or inside one (Q62).
+     * Hides the authentication code file and the folders from `FM_HIDDEN_FOLDER_PATHS`.
+     * Needs no database, so it also runs before setup: folders exposed during setup are covered right away.
+     */
+    fun loadHiddenFiles() {
+        hiddenFileTrie.insert(PathPolicy.pathKey(Props.authCodeFile), true)
+        // Insert true because VisibilityTrie returns false by default
+        state.app.hiddenFolders.forEach { hidden ->
+            hiddenFileTrie.insert(PathPolicy.pathKey(hidden), true)
+            // Requests are checked at their real path, so a folder typed through a link or a short name is hidden there too
+            val real = realRulePath(hidden) ?: return@forEach
+            if (real.pathKey != PathPolicy.pathKey(hidden)) {
+                hiddenFileTrie.insert(real.pathKey, true)
+                println("Hidden folder $hidden is also hidden at its real path ${real.pathString}.")
+            }
+        }
+    }
+
+    /**
+     * Whether a path is one of the system files at the root of a drive, or inside one.
      * They are on the sensitive list too, but stay hidden when it is off. Checked by name, so drives plugged in later are covered.
      */
     private fun isWindowsSystemFile(path: Path): Boolean {
@@ -99,9 +121,48 @@ class FileVisibilityService(
     }
 
     /**
+     * Windows: why [path] can't be exposed or hidden, when it is a network folder (`\\server\share`), on a network drive (`Z:`)
+     * or a link to one. Such paths are never served, so the setting would do nothing. Null for every other path.
+     */
+    fun networkPathProblem(path: String): String? {
+        if (!Platform.isWindows) return null
+        val problem = "Network drives and network folders (\\\\server\\share) aren't supported: $path"
+        if (path.replace('\\', '/').startsWith("//")) return problem
+        val parsed = runCatching { PathPolicy.parse(path) }.getOrNull() ?: return null
+        if (!parsed.isAbsolute) return null
+        val isNetwork = localDrivePath(FilePath.ofAlreadyNormalized(parsed)) == null || reachesNetwork(parsed)
+        return if (isNetwork) problem else null
+    }
+
+    /**
+     * The path a rule for [path] has to have to match: requests are checked at their real path, with links followed and real names.
+     * Only the folders above it are resolved: a rule on a link itself still hides the link in its folder.
+     * A folder that doesn't exist yet stays as typed. Null when [path] can't be resolved (not absolute, the network).
+     */
+    fun realRulePath(path: String): FilePath? = runCatching {
+        val typed = FilePath.of(path)
+        if (PathPolicy.isVirtualRoot(typed.path) || !typed.path.isAbsolute) return null
+        val parent = typed.path.parent ?: return withRealNames(typed)
+        val realParent = resolvePath(FilePath.ofAlreadyNormalized(parent), followSymlinks = true, allowNonExistent = true).valueOrNull ?: return null
+        withRealNames(FilePath.ofAlreadyNormalized(PathPolicy.normalize(realParent.path.resolve(typed.path.fileName.toString()))))
+    }.getOrNull()
+
+    /**
+     * Why a rule for [path] would never match anything: a folder in it is a link, or a name in it is an 8.3 short name (`JOHNSM~1`).
+     * Null when the path is already the real one.
+     */
+    fun rulePathProblem(path: String): String? {
+        val real = realRulePath(path) ?: return null
+        if (real.pathKey == PathPolicy.pathKey(path)) return null
+        return "This path goes through a link or a short name, so the rule would never match. Use the real path: ${real.pathString}"
+    }
+
+    /**
      * Create new folder visibility configurations
      */
     fun insertPaths(paths: List<IFileVisibility>, userAction: UserAction): Result<Unit> {
+        paths.firstNotNullOfOrNull { networkPathProblem(it.path) ?: rulePathProblem(it.path) }?.let { return Result.reject(it) }
+
         try {
             // Check if any path already exists
             paths.forEach {
@@ -110,9 +171,17 @@ class FileVisibilityService(
             }
 
             val now = unixNow()
-            paths.forEach {
-                fileVisibilityRepository.insertOrReplace(it.path, it.isExposed, now)
-                visibilityTrie.insert(PathPolicy.pathKey(it.path), it.isExposed, it.path)
+            paths.forEach { fileVisibilityRepository.insertOrReplace(it.path, it.isExposed, now) }
+
+            // Inside a transaction (setup), memory changes only once the rows are committed.
+            // Otherwise a rolled-back setup would leave the folders exposed in memory, and every retry would find them "already" there.
+            val applyToMemory = { paths.forEach { visibilityTrie.insert(PathPolicy.pathKey(it.path), it.isExposed, it.path) } }
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                    override fun afterCommit() = applyToMemory()
+                })
+            } else {
+                applyToMemory()
             }
             return Result.ok(Unit)
         } catch (e: Exception) {

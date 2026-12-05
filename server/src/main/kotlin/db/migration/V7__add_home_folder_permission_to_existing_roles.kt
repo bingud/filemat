@@ -1,5 +1,7 @@
 package db.migration
 
+import org.filemat.server.config.database.Migration
+
 import kotlinx.serialization.json.Json
 import org.filemat.server.module.permission.model.SystemPermission
 import java.sql.Statement

@@ -8,6 +8,14 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.filemat.server.config.Props
+import org.filemat.server.config.auth.AuthenticatedMappingConfig
+import org.filemat.server.config.auth.EndpointAuth
+import org.filemat.server.config.auth.corsOpenPaths
+import org.filemat.server.module.auth.filter.AuthorizationFilter
+import org.filemat.server.module.permission.model.SystemPermission
+import org.springframework.mock.web.MockFilterChain
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
 import org.filemat.server.config.properties.SensitiveFolderPaths
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -75,6 +83,26 @@ class ApplicationContextTest {
     }
 
     @Test
+    fun `a fresh database is made from the newest schema and runs no migrations`() {
+        // Only the baseline row: Flyway marked the new database as being at the newest version
+        val history = jdbc.queryForList("SELECT type, version FROM flyway_schema_history ORDER BY installed_rank")
+        assertEquals(1, history.size, history.toString())
+        assertEquals("BASELINE", history[0]["type"])
+        val newest = db.migration.MigrationChainTest.newestMigrationVersion()
+        assertEquals(newest, history[0]["version"])
+
+        // V9's log index comes from the schema file
+        val indexes = jdbc.queryForList("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'log'", String::class.java)
+        assertTrue("idx_log_created_date" in indexes, "Indexes found: $indexes")
+    }
+
+    @Test
+    fun `the database runs in WAL mode and waits 5 s for a lock`() {
+        assertEquals("wal", jdbc.queryForObject("PRAGMA journal_mode;", String::class.java))
+        assertEquals(5000, jdbc.queryForObject("PRAGMA busy_timeout;", Int::class.java))
+    }
+
+    @Test
     fun `foreign keys are enforced on database connections`() {
         assertEquals(1, jdbc.queryForObject("PRAGMA foreign_keys;", Int::class.java))
     }
@@ -84,13 +112,51 @@ class ApplicationContextTest {
         assertNotNull(sensitiveFolderPaths)
     }
 
+    @Autowired
+    lateinit var mappings: AuthenticatedMappingConfig
+
+    @Autowired
+    lateinit var authorizationFilter: AuthorizationFilter
+
+    /** A request as the auth filters see it: UtilityFilter has already taken `/api` off */
+    private fun apiRequest(method: String, path: String) = MockHttpServletRequest(method, path).apply { servletPath = path }
+
+    @Test
+    fun `endpoint rules are matched by pattern and HTTP method`() {
+        // A path variable, which an exact lookup never matched
+        assertEquals(EndpointAuth(authenticated = true), mappings.endpointFor(apiRequest("PATCH", "/v1/file/upload/abc")))
+        assertEquals(EndpointAuth(authenticated = true), mappings.endpointFor(apiRequest("HEAD", "/v1/file/upload/abc")))
+        assertFalse(mappings.endpointFor(apiRequest("POST", "/v1/auth/login/initiate")).authenticated)
+        assertEquals(listOf(SystemPermission.MANAGE_SYSTEM), mappings.endpointFor(apiRequest("GET", "/v1/admin/system/state/get")).requiredPermissions)
+        // No handler, or the wrong method: the default, logged in after setup
+        assertEquals(EndpointAuth.default, mappings.endpointFor(apiRequest("GET", "/v1/no-such-endpoint")))
+        assertEquals(EndpointAuth.default, mappings.endpointFor(apiRequest("GET", "/v1/auth/login/initiate")))
+        assertTrue("/v1/file/content" in corsOpenPaths)
+    }
+
+    @Test
+    fun `requests without a login are refused where no rule lets them in`() {
+        fun statusOf(method: String, path: String): Int {
+            val response = MockHttpServletResponse()
+            val chain = MockFilterChain()
+            authorizationFilter.doFilter(apiRequest(method, path), response, chain)
+            return if (chain.request == null) response.status else 0
+        }
+
+        assertEquals(401, statusOf("PATCH", "/v1/file/upload/abc"))
+        assertEquals(401, statusOf("DELETE", "/v1/file/upload/abc"))
+        assertEquals(401, statusOf("GET", "/v1/no-such-endpoint"))
+        // Passed on: allowed before setup without a login
+        assertEquals(0, statusOf("GET", "/v1/setup/status"))
+    }
+
     companion object {
         @JvmStatic
         @DynamicPropertySource
         fun database(registry: DynamicPropertyRegistry) {
             val db = Files.createTempFile("filemat-test", ".db")
             db.toFile().deleteOnExit()
-            registry.add("spring.datasource.url") { "jdbc:sqlite:$db" }
+            registry.add("spring.datasource.url") { Props.databaseUrl(db) }
         }
     }
 }

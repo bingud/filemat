@@ -36,7 +36,7 @@ object NonDeletableSystemPaths {
     )
 
     /**
-     * Windows list (§4.2). Contains stars as wildcards.
+     * Windows list. Contains stars as wildcards.
      */
     internal fun windowsList(folders: WindowsSystemFolders): List<String> {
         val drive = folders.systemDrive

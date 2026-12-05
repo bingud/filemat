@@ -5,7 +5,7 @@ import java.nio.file.Files
 import java.sql.Connection
 
 /**
- * Recomputes `files.path_key` from `files.path` (§2.3).
+ * Recomputes `files.path_key` from `files.path`.
  *
  * On Windows a key depends on the case-sensitivity flags of folders, which can change while the server is stopped.
  * When two entities end up with the same key, the older one keeps it and the newer one loses its path,

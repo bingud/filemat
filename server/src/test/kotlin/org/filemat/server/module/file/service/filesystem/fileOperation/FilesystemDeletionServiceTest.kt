@@ -1,12 +1,15 @@
 package org.filemat.server.module.file.service.filesystem.fileOperation
 
 import io.mockk.every
+import io.mockk.verify
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import org.filemat.server.common.InternalFolder
 import org.filemat.server.common.model.Result
+import org.filemat.server.config.Props
 import org.filemat.server.module.file.model.FilePath
+import org.filemat.server.module.file.service.LockType
 import org.filemat.server.testutil.FileOperationMocks
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
@@ -14,6 +17,7 @@ import org.filemat.server.testutil.directoryLinkOrSkip
 import org.filemat.server.testutil.isReadOnly
 import org.filemat.server.testutil.junctionOrSkip
 import org.filemat.server.testutil.setReadOnly
+import org.filemat.server.testutil.symlinkOrSkip
 import org.filemat.server.testutil.withFileOpen
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -115,6 +119,28 @@ class FilesystemDeletionServiceTest {
         assertEquals("keep", Files.readString(outsideFile))
     }
 
+    @Test
+    fun `a junction whose target is gone can be deleted`() {
+        val outside = Files.createDirectories(tempDir.resolve("outside"))
+        val junction = tempDir.resolve("junction")
+        junctionOrSkip(junction, outside)
+        Files.delete(outside)
+
+        assertSuccess(delete(junction))
+
+        assertFalse(Files.exists(junction, LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun `a symbolic link whose target is gone can be deleted`() {
+        val link = tempDir.resolve("link")
+        symlinkOrSkip(link, tempDir.resolve("missing.txt"))
+
+        assertSuccess(delete(link))
+
+        assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS))
+    }
+
     private fun delete(target: Path) = service.deleteFile(
         target = FilePath.ofAlreadyNormalized(target),
         user = user,
@@ -183,9 +209,22 @@ class FilesystemDeletionServiceTest {
     private fun uploadTempFolder(): Path {
         val uploads = Files.createDirectories(dataFolder.resolve("uploads"))
         mocks.state.app.uploadFolderPath = uploads.toString()
-        val folder = Files.createDirectories(uploads.resolve("uploads").resolve("id"))
+        val folder = Files.createDirectories(uploads.resolve(Props.uploadSubfolderName).resolve("uploads").resolve("id"))
         Files.writeString(folder.resolve("info"), "x")
         return folder
+    }
+
+    @Test
+    fun `an internal delete never touches a user's own uploads folder in the upload folder`() {
+        uploadTempFolder()
+        val userFile = Files.writeString(Files.createDirectories(dataFolder.resolve("uploads").resolve("uploads").resolve("id")).resolve("a.txt"), "x")
+        val userLock = Files.writeString(Files.createDirectories(dataFolder.resolve("uploads").resolve("locks")).resolve("b.txt"), "x")
+
+        assertRejected(deleteUpload(userFile.parent))
+        assertRejected(deleteUpload(userLock))
+
+        assertTrue(Files.exists(userFile))
+        assertTrue(Files.exists(userLock))
     }
 
     private fun deleteUpload(target: Path) = service.deleteFile(
@@ -234,5 +273,56 @@ class FilesystemDeletionServiceTest {
         assertRejected(result)
         assertEquals("Cannot delete Filemat data folder.", result.error)
         assertTrue(Files.exists(database))
+    }
+
+    @Test
+    fun `a folder is not deleted while a file inside it is locked`() {
+        // Like an edit in progress, which holds the write lock of its file. Taken on this thread, so the delete doesn't wait for it.
+        val folder = Files.createDirectory(tempDir.resolve("folder"))
+        val file = Files.writeString(folder.resolve("a.txt"), "being edited")
+        val edit = mocks.fileLockService.getLock(file, LockType.WRITE)
+        val result = try {
+            delete(folder)
+        } finally {
+            edit.unlock()
+        }
+
+        assertRejected(result)
+        assertEquals("being edited", Files.readString(file))
+    }
+
+    // Entities below a deleted folder whose files were already gone don't stay on their paths
+
+    @Test
+    fun `old entities below a deleted folder are set aside after it is gone`() {
+        val folder = Files.createDirectories(tempDir.resolve("x"))
+        Files.writeString(folder.resolve("a.txt"), "a")
+        var folderExisted: Boolean? = null
+        every { entityService.orphanMissingBelow(FilePath.ofAlreadyNormalized(folder), any()) } answers {
+            folderExisted = Files.exists(folder)
+            Result.ok()
+        }
+
+        assertSuccess(delete(folder))
+
+        assertEquals(false, folderExisted)
+    }
+
+    @Test
+    fun `a failure to set old entities aside doesn't undo the delete`() {
+        val folder = Files.createDirectories(tempDir.resolve("x"))
+        every { entityService.orphanMissingBelow(any(), any()) } returns Result.error("Database is down.")
+
+        assertSuccess(delete(folder))
+
+        assertFalse(Files.exists(folder))
+    }
+
+    @Test
+    fun `deleting a single file looks for no old entities`() {
+        val file = Files.writeString(tempDir.resolve("a.txt"), "a")
+        assertSuccess(delete(file))
+
+        verify(exactly = 0) { entityService.orphanMissingBelow(any(), any()) }
     }
 }

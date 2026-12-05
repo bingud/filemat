@@ -20,7 +20,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
 /**
- * Starts a JVM on a data folder, as `main` does up to Spring: a new one (test plan B2), or one that already exists.
+ * Starts a JVM on a data folder, as `main` does up to Spring: a new one, or one that already exists.
  */
 @EnabledOnOs(OS.WINDOWS)
 class StartupNativeFolderTest {

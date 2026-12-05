@@ -2,6 +2,7 @@ package org.filemat.server.config
 
 import me.desair.tus.server.TusFileUploadService
 import org.filemat.server.common.State
+import org.filemat.server.config.auth.BoundedPasswordEncoder
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
@@ -17,7 +18,7 @@ class Config {
 
     @Bean
     fun passwordEncoder(): PasswordEncoder {
-        return Argon2PasswordEncoder(16, 32, 2, 65536, 5)
+        return BoundedPasswordEncoder(Argon2PasswordEncoder(16, 32, 2, 65536, 5), BoundedPasswordEncoder.defaultPermits())
     }
 
 }

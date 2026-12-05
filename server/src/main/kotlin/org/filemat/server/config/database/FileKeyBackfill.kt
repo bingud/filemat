@@ -5,7 +5,7 @@ import org.filemat.server.config.platform.PathPolicy
 import java.sql.Connection
 
 /**
- * Fills `files.file_key` for entities whose file exists (§3.5), and stores again whether their filesystem has stable keys.
+ * Fills `files.file_key` for entities whose file exists, and stores again whether their filesystem has stable keys.
  *
  * Entities whose file is missing keep a null key and get one when the file is found again.
  * Hard links share a key, which goes to the older entity. The newer one follows its path only.

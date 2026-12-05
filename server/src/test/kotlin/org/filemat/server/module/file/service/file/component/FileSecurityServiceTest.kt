@@ -321,6 +321,29 @@ class FileSecurityServiceTest {
         }
 
         @Test
+        fun `system folder cannot be moved or renamed, even by a super admin`() {
+            val folder = FilePath.of(systemFolder)
+            every { entityService.getByPath(any(), any()) } returns Result.ok(entity(folder))
+
+            assertRejected(service.isPathMovable(folder))
+            assertRejected(service.isAllowedToMoveFile(superAdmin(), folder))
+            assertRejected(service.isAllowedToRenameFile(superAdmin(), folder))
+            assertEquals("This system folder cannot be renamed.", service.isPathMovable(folder, "renamed").error)
+        }
+
+        @Test
+        fun `content inside a system folder can be moved`() {
+            assertSuccess(service.isPathMovable(FilePath.of("$systemFolder/app.conf")))
+        }
+
+        @Test
+        fun `system folder marked force-deletable can be moved`() {
+            val forcedState = State(env = mapOf("FM_FORCE_DELETABLE_FOLDERS" to systemFolder))
+
+            assertSuccess(serviceWith(forcedState).isPathMovable(FilePath.of(systemFolder)))
+        }
+
+        @Test
         fun `the root folder cannot be deleted, even when marked force-deletable`() {
             val forcedState = State(env = mapOf("FM_FORCE_DELETABLE_FOLDERS" to PathPolicy.root))
 

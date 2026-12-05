@@ -67,7 +67,7 @@ interface PathPolicy {
     fun isUncPath(path: String): Boolean = false
 
     /**
-     * Lookup key of a path (§2.3): two paths with the same key name the same file.
+     * Lookup key of a path: two paths with the same key name the same file.
      * Compare paths by key, never by `Path` equality, which ignores case on Windows even inside case-sensitive folders.
      */
     fun pathKey(path: Path): String

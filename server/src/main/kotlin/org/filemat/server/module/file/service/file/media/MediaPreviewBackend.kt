@@ -5,7 +5,7 @@ import java.awt.image.BufferedImage
 import java.nio.file.Path
 
 /**
- * Reads video frames and media metadata with FFmpeg (§7.2).
+ * Reads video frames and media metadata with FFmpeg.
  * [JavacvBackend] where the bundled natives load (Linux x64 and arm64), [ExternalFfmpegBackend] otherwise.
  */
 interface MediaPreviewBackend {
@@ -16,9 +16,10 @@ interface MediaPreviewBackend {
 
     /**
      * Returns the first video frame of [path] (the picture itself for a still), or null when it has none.
+     * A backend may scale a frame larger than [maxSize] × [maxSize] down to fit, keeping its aspect ratio. The metadata keeps the source size.
      * Throws when FFmpeg fails.
      */
-    fun firstFrame(path: Path): MediaFrame?
+    fun firstFrame(path: Path, maxSize: Int?): MediaFrame?
 }
 
 /**
@@ -37,7 +38,7 @@ const val ffmpegFormatWhitelist = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpe
 class MediaFrame(val image: BufferedImage, val metadata: FileContentMetadata?)
 
 /**
- * Every FFmpeg slot stayed taken for the short wait (R12). It says nothing about the file, so the request answers 503
+ * Every FFmpeg slot stayed taken for the short wait. It says nothing about the file, so the request answers 503
  * and no preview, metadata or failure is cached for it.
  */
 class FfmpegBusyException : RuntimeException(MESSAGE) {

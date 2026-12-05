@@ -39,6 +39,12 @@ class UserController(
         val authToken = request.getAuthToken()!!
         val logoutAllSessions = rawLogoutAllSessions.toBooleanStrictOrNull() ?: return bad("Specify whether to log out all sessions.")
 
+        // The current password is checked here, so a stolen session can't guess it faster than a login could.
+        // The same budget as a login of a signed-in user.
+        rateLimiter.consume(RateLimitId.LOGIN_AUTHED, user.userId.toString()).let { result ->
+            if (!result.isAllowed) return rateLimited(result.millisUntilRefill)
+        }
+
         if (user.mfaTotpStatus) {
             rateLimiter.consume(RateLimitId.VERIFY_TOTP, user.userId.toString()).let { result ->
                 if (!result.isAllowed) return rateLimited(result.millisUntilRefill)

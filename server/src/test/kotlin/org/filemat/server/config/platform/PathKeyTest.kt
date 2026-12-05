@@ -23,7 +23,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * Tests path keys (§2.3): the API path on Linux, folded per folder on Windows.
+ * Tests path keys: the API path on Linux, folded per folder on Windows.
  */
 class PathKeyTest {
 

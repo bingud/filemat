@@ -1,5 +1,7 @@
 package db.migration
 
+import org.filemat.server.config.database.Migration
+
 import org.flywaydb.core.api.migration.BaseJavaMigration
 import org.flywaydb.core.api.migration.Context
 import java.sql.ResultSet

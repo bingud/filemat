@@ -29,7 +29,7 @@ class JdbcConfig() : AbstractJdbcConfiguration() {
 
             // permission
             SystemPermissionToStringConverter(),
-            StringToFilePermissionListConverter(),
+            StringToSystemPermissionConverter(),
 
             FilePermissionToStringConverter(),
             StringToFilePermissionConverter(),

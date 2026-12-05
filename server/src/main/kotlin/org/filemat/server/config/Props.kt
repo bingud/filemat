@@ -32,6 +32,12 @@ object Props {
     }
 
     val databaseFile: Path = configuredDataFolderPath.resolve("filemat-server.db")
+
+    /**
+     * WAL mode, so a write doesn't lock out readers, and a 5 s wait for a locked database instead of 3 s.
+     * WAL is stored in the database file. SQLite keeps `filemat-server.db-wal` and `-shm` next to it while it runs.
+     */
+    fun databaseUrl(file: Path): String = "jdbc:sqlite:$file?journal_mode=WAL&busy_timeout=5000"
     val setupCodeFile: String get() = dataFolderPath.resolve("setup-code.txt").toString()
     val authCodeFile: String get() = dataFolderPath.resolve("auth-code.txt").toString()
 
@@ -43,6 +49,11 @@ object Props {
         if (Platform.isWindows) dataFolderPath.resolve("uploads").toString() else "/tmp/filemat"
     val defaultThumbnailCacheFolderPath: String get() =
         if (Platform.isWindows) dataFolderPath.resolve("cache").resolve("thumbnails").toString() else "/var/cache/filemat"
+    /**
+     * Folder inside the upload folder that only Filemat's upload service (tus) uses. tus makes its own `uploads` and `locks`
+     * folders in its storage path and deletes stale entries of `locks`, so it never gets the upload folder itself, which may hold user files.
+     */
+    const val uploadSubfolderName = ".filemat-uploads"
     const val defaultThumbnailCacheMaxSizeMb = 512
     const val defaultThumbnailCacheMaxAgeSeconds = 604800L
 

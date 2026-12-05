@@ -5,14 +5,16 @@ import com.github.f4b6a3.ulid.UlidCreator
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.util.RateLimiter
-import org.filemat.server.common.util.dto.ArgonHash
 import org.filemat.server.common.util.unixNow
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.file.model.FilesystemEntity
+import org.filemat.server.module.auth.model.Principal
+import org.filemat.server.module.auth.service.AuthService
 import org.filemat.server.module.file.service.EntityService
 import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.log.service.LogService
@@ -25,8 +27,11 @@ import org.filemat.server.testutil.assertError
 import org.filemat.server.testutil.assertNotFound
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
+import org.filemat.server.testutil.directoryLinkOrSkip
 import org.filemat.server.testutil.principalWith
+import org.filemat.server.testutil.testPrincipal
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -51,6 +56,7 @@ class FileShareServiceTest {
     private val entityService = mockk<EntityService>()
     private val fileService = mockk<FileService>()
     private val passwordEncoder = mockk<PasswordEncoder>()
+    private val authService = mockk<AuthService>()
 
     private val rateLimiter = RateLimiter()
 
@@ -65,6 +71,7 @@ class FileShareServiceTest {
         passwordEncoder = passwordEncoder,
         state = state,
         rateLimiter = rateLimiter,
+        authService = authService,
     )
 
     init {
@@ -91,6 +98,15 @@ class FileShareServiceTest {
     }
 
     private fun entity(path: String) = FilesystemEntity(entityId, path, "posix:1:1", true, ownerId, PathPolicy.pathKey(path))
+
+    /** The shared file exists, and its sharer may still share it, unless a test says otherwise */
+    @BeforeEach
+    fun sharerStillAllowed() {
+        val file = Files.writeString(tempDir.resolve("shared.txt"), "x")
+        every { authService.getPrincipalByUserId(any(), any()) } answers { Result.ok(testPrincipal(userId = firstArg())) }
+        every { entityService.getById(entityId, any()) } returns Result.ok(entity(file.toString()))
+        every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.ok()
+    }
 
     @Nested
     inner class Expiry {
@@ -251,6 +267,28 @@ class FileShareServiceTest {
     }
 
     @Nested
+    inner class NewShareIds {
+
+        @Test
+        fun `a share ID is random, with the typed name in front`() {
+            val plain = FileShareService.newShareId(null).value
+            assertTrue(Regex("[A-Za-z0-9]{22}").matches(plain), plain)
+            assertTrue(Regex("[A-Za-z0-9]{22}").matches(FileShareService.newShareId("  ").value))
+
+            val named = FileShareService.newShareId(" photos ").value
+            assertTrue(Regex("photos-[A-Za-z0-9]{22}").matches(named), named)
+            assertTrue(FileShareService.newShareId("my photos").value.startsWith("my%20photos-"))
+            assertTrue(FileShareService.newShareId("photos").value != FileShareService.newShareId("photos").value)
+        }
+
+        @Test
+        fun `a name over 64 characters is refused`() {
+            assertRejected(FileShareService.newShareId("a".repeat(65)))
+            assertSuccess(FileShareService.newShareId("a".repeat(64)))
+        }
+    }
+
+    @Nested
     inner class Creating {
 
         private val user = state.principalWith(userId = ownerId)
@@ -259,7 +297,7 @@ class FileShareServiceTest {
         private fun create(
             path: Path = file,
             id: String = "my-link",
-            password: ArgonHash? = null,
+            password: String? = null,
             maxAge: Long? = null,
         ): Result<FileShare> {
             every { fileService.isAllowedToShareFile(any(), any()) } returns Result.ok()
@@ -284,10 +322,26 @@ class FileShareServiceTest {
 
         @Test
         fun `password is stored hashed and marks the share protected`() {
-            val result = create(password = ArgonHash("argon-hash"))
+            every { passwordEncoder.encode("secret") } returns "argon-hash"
+            val result = create(password = "secret")
 
             assertTrue(result.value.isPassword)
             verify(exactly = 1) { repository.insert("my-link", entityId, ownerId, any(), 0, true, "argon-hash") }
+        }
+
+        @Test
+        fun `an empty password is refused`() {
+            assertRejected(create(password = ""))
+            assertRejected(service.createShare(user, FilePath.of(tempDir.resolve("other.txt").toString()), "my-link", "  ", null))
+            verify(exactly = 0) { repository.insert(any(), any(), any(), any(), any(), any(), any()) }
+        }
+
+        @Test
+        fun `the password is hashed only after the permission check`() {
+            every { fileService.isAllowedToShareFile(any(), any()) } returns Result.reject("no permission")
+
+            assertRejected(service.createShare(user, FilePath.of(file.toString()), "my-link", "secret", null))
+            verify(exactly = 0) { passwordEncoder.encode(any()) }
         }
 
         @Test
@@ -308,9 +362,16 @@ class FileShareServiceTest {
             every { fileService.isAllowedToShareFile(any(), any()) } returns Result.ok()
             every { fileService.ensureEntityIndexed(any(), any(), any(), any()) } returns Result.ok()
             every { entityService.getByPath(any(), any()) } returns Result.ok(entity(path.toString()))
-            every { repository.getSharesByShareId("my-link") } returns share(createdDate = unixNow() - 1000, maxAge = 10)
+            val expired = share(createdDate = unixNow() - 1000, maxAge = 10)
+            every { repository.getSharesByShareId("my-link") } returns expired
 
             assertSuccess(service.createShare(user, FilePath.of(path.toString()), "my-link", null, null))
+
+            // The expired row still holds the share ID until the cleanup runs
+            verifyOrder {
+                repository.delete("my-link", expired.fileId)
+                repository.insert("my-link", entityId, ownerId, any(), 0, false, null)
+            }
         }
 
         @Test
@@ -344,7 +405,8 @@ class FileShareServiceTest {
     @Nested
     inner class Deleting {
 
-        private val path get() = tempDir.resolve("report.txt").toString()
+        // The file exists: access to it is checked. A share of a gone file is in DeletingAShareOfAGoneFile.
+        private val path get() = tempDir.resolve("report.txt").also { if (!Files.exists(it)) Files.createFile(it) }.toString()
 
         private fun setUp(share: FileShare = share(), canAccess: Boolean = true) {
             stored(share)
@@ -452,6 +514,150 @@ class FileShareServiceTest {
             every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.reject("no access")
 
             assertRejected(service.getSharesByPath(state.principalWith(), FilePath.of(file.toString())))
+        }
+
+        @Test
+        fun `shares are found when the file is opened through a linked folder`() {
+            every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
+            val real = tempDir.toRealPath()
+            val target = Files.createDirectory(real.resolve("target"))
+            Files.createFile(target.resolve("file.txt"))
+            directoryLinkOrSkip(real.resolve("link"), target)
+            state.app.followSymlinks = true
+            val canonicalKey = PathPolicy.pathKey(target.resolve("file.txt").toString())
+            every { entityService.getEntityIdByPath(any(), any()) } answers {
+                if (firstArg<FilePath>().pathKey == canonicalKey) Result.ok(entityId) else Result.notFound()
+            }
+            every { repository.getSharesByFileId(entityId) } returns listOf(mine)
+
+            val result = service.getSharesByPath(state.principalWith(userId = ownerId), FilePath.of(real.resolve("link").resolve("file.txt").toString()))
+
+            assertEquals(listOf(mine), result.value)
+        }
+    }
+
+    @Nested
+    inner class DeletingAShareOfAGoneFile {
+        private val user = state.principalWith(userId = ownerId)
+
+        @Test
+        fun `the owner can delete a share whose file is gone`() {
+            stored(share())
+            // Orphaned: the file was deleted outside Filemat, so the entity has no path
+            every { entityService.getById(entityId, any()) } returns Result.ok(FilesystemEntity(entityId, null, null, true, ownerId, null))
+
+            assertSuccess(service.deleteShare(user, entityId, "my-link", UserAction.DELETE_FILE_SHARE))
+            verify(exactly = 1) { repository.delete("my-link", entityId) }
+        }
+
+        @Test
+        fun `someone else can't delete a share whose file is gone`() {
+            stored(share())
+            every { entityService.getById(entityId, any()) } returns Result.ok(FilesystemEntity(entityId, null, null, true, ownerId, null))
+
+            assertRejected(service.deleteShare(state.principalWith(userId = UlidCreator.getUlid()), entityId, "my-link", UserAction.DELETE_FILE_SHARE))
+            verify(exactly = 0) { repository.delete(any(), any()) }
+        }
+    }
+
+    @Nested
+    inner class SharerRights {
+
+        private val public = share()
+
+        @BeforeEach
+        fun storeShare() = stored(public)
+
+        private fun open() = service.getByShareToken("my-link", UserAction.GET_SHARED_FILE)
+
+        @Test
+        fun `a link works while its sharer may still share the file`() {
+            assertEquals(public, open().value)
+
+            verify { fileService.isAllowedToShareFile(match<Principal> { it.userId == ownerId }, match<FilePath> { it.path.fileName.toString() == "shared.txt" }, any()) }
+        }
+
+        @Test
+        fun `a link stops when its sharer loses the right to share the file`() {
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.reject("You do not have permission to share this file.")
+
+            val result = open()
+
+            assertRejected(result)
+            // The same answer as a link that doesn't exist
+            assertEquals("File does not exist, or your login expired.", result.error)
+        }
+
+        @Test
+        fun `a link of a banned sharer stops`() {
+            every { authService.getPrincipalByUserId(ownerId, any()) } returns Result.ok(testPrincipal(userId = ownerId).copy(isBanned = true))
+
+            assertRejected(open())
+
+            verify(exactly = 0) { fileService.isAllowedToShareFile(any(), any(), any()) }
+        }
+
+        @Test
+        fun `a link of a sharer who can't be found stops`() {
+            every { authService.getPrincipalByUserId(ownerId, any()) } returns Result.notFound()
+
+            assertRejected(open())
+        }
+
+        @Test
+        fun `a password link is checked too`() {
+            val protected = share(id = "secret-link", password = "hash")
+            stored(protected)
+            every { passwordEncoder.matches("secret", "hash") } returns true
+            val token = service.login("secret-link", "secret", principal = null, ip = ip, userAction = UserAction.GET_SHARED_FILE).value
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.reject("no permission")
+
+            assertRejected(service.getByShareToken(token, UserAction.GET_SHARED_FILE))
+        }
+
+        @Test
+        fun `the check is reused for a few seconds, so a folder share's many requests check once`() {
+            repeat(5) { assertSuccess(open()) }
+
+            verify(exactly = 1) { fileService.isAllowedToShareFile(any(), any(), any()) }
+        }
+
+        @Test
+        fun `a refused link stays refused while the check is reused`() {
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.reject("no permission")
+            assertRejected(open())
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.ok()
+
+            assertRejected(open())
+        }
+
+        @Test
+        fun `a failed lookup refuses the link and is tried again next time`() {
+            every { entityService.getById(entityId, any()) } returns Result.error("Database is down.")
+            assertRejected(open())
+
+            sharerStillAllowed()
+
+            assertSuccess(open())
+        }
+
+        @Test
+        fun `a link whose file is gone is left to answer not found as before`() {
+            every { entityService.getById(entityId, any()) } returns Result.ok(entity(tempDir.resolve("gone.txt").toString()))
+
+            assertSuccess(open())
+
+            verify(exactly = 0) { fileService.isAllowedToShareFile(any(), any(), any()) }
+        }
+
+        @Test
+        fun `each share is checked on its own`() {
+            stored(share(id = "other-link"))
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.reject("no permission")
+            assertRejected(open())
+            every { fileService.isAllowedToShareFile(any(), any(), any()) } returns Result.ok()
+
+            assertSuccess(service.getByShareToken("other-link", UserAction.GET_SHARED_FILE))
         }
     }
 }

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.toResult
+import org.filemat.server.common.util.currentRequestIp
 import org.filemat.server.common.util.dto.RequestMeta
 import org.filemat.server.common.util.getActualCallerPackage
 import org.filemat.server.common.util.unixNow
@@ -21,6 +22,9 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 fun meta(vararg input: Pair<String, String>) = mutableMapOf(*input)
+
+/** Longest metadata value a log row keeps; the rest is cut off */
+const val maxMetaValueLength = 256
 
 @Service
 class LogService(
@@ -93,9 +97,11 @@ class LogService(
             lastLogTimes[caller] = currentTime
         }
 
-        val metadata = meta ?: mutableMapOf()
-        metadata["package"] = caller
+        // A row made while handling a request records its client address when the caller didn't pass one,
+        // so every audit row says where it came from. Read here, since the row is written on another thread.
+        val ip = initiatorIp ?: currentRequestIp()
 
+        // The caller only picks the rate limit. It was stored as `package` only for logs that had metadata already.
         scope.launch {
             createLog(
                 level = level,
@@ -105,7 +111,7 @@ class LogService(
                 description = description,
                 message = message,
                 initiatorId = initiatorId,
-                initiatorIp = initiatorIp,
+                initiatorIp = ip,
                 targetId = targetId,
                 meta = meta,
             )
@@ -125,6 +131,9 @@ class LogService(
         targetId: Ulid? = null,
         meta: Map<String, String>?,
     ): Boolean {
+        // Metadata holds what a request sent (a typed username, the User-Agent), up to Tomcat's 2 MB form limit
+        val storedMeta = meta?.mapValues { it.value.take(maxMetaValueLength) }
+
         fun printLog(error: Boolean) {
             val s = StringBuilder()
             fun StringBuilder.div() = s.append("  -  ")
@@ -136,9 +145,9 @@ class LogService(
             s.appendLine().append(level).div().append(type).div().append(action).appendLine()
             s.append("At ").append(Instant.ofEpochSecond(createdDate)).div().append("Initiated by ID: ").append(initiatorId).div()
 
-            if (!meta.isNullOrEmpty()) {
+            if (!storedMeta.isNullOrEmpty()) {
                 s.appendLine()
-                meta.forEach {
+                storedMeta.forEach {
                     s.append(it.key).append(": ").append(it.value).div()
                 }
                 s.appendLine()
@@ -162,7 +171,7 @@ class LogService(
                 initiatorId = initiatorId?.toString(),
                 initiatorIp = initiatorIp,
                 targetId = targetId?.toString(),
-                meta = meta?.let { Json.encodeToString(it) },
+                meta = storedMeta?.let { Json.encodeToString(it) },
             )
 
         } catch (e: Exception) {
@@ -202,7 +211,7 @@ class LogService(
                 description = "Failed to get logs from database.",
                 message = e.stackTraceToString(),
                 initiatorIp = meta.ip,
-                initiatorId = meta.targetId
+                initiatorId = meta.initiatorId
             )
             return Result.error("Failed to get logs from database.")
         }

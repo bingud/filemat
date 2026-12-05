@@ -6,11 +6,15 @@ import org.filemat.server.common.util.isAbsoluteHttpsUrl
 import org.filemat.server.common.util.normalizePath
 import org.filemat.server.common.util.resolvePath
 import org.filemat.server.config.Props
+import org.filemat.server.config.TrustedProxies
+import org.filemat.server.config.platform.LinkInspector
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.config.platform.Platform
 import org.filemat.server.module.file.model.FilePath
 import org.filemat.server.module.role.model.Role
 import org.springframework.stereotype.Component
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -33,26 +37,47 @@ class State(env: Map<String, String?> = System.getenv(), dataFolderPath: Path = 
     /**
      * Real path of one of Filemat's own working folders. Filemat moves and deletes its files inside it without the user checks.
      * Null when the folder is not set or can't be one (see [realInternalFolder]), so the database is never reachable this way.
+     *
+     * For [InternalFolder.UPLOADS] it is the [Props.uploadSubfolderName] folder inside the upload folder, not the upload folder,
+     * which may hold a user's files. Null while that is missing or a link.
      */
     fun internalFolderPath(folder: InternalFolder): Path? {
         val configured = when (folder) {
             InternalFolder.UPLOADS -> runCatching { app.uploadFolderPath }.getOrNull()
             InternalFolder.THUMBNAIL_CACHE -> thumbCache.folderPath
         } ?: return null
-        return runCatching { realInternalFolder(FilePath.of(configured)).valueOrNull }.getOrNull()
+        val real = runCatching { realInternalFolder(FilePath.of(configured)).valueOrNull }.getOrNull() ?: return null
+        if (folder != InternalFolder.UPLOADS) return real
+
+        val sub = real.resolve(Props.uploadSubfolderName)
+        val isRealFolder = Files.isDirectory(sub, LinkOption.NOFOLLOW_LINKS) && !LinkInspector.isDirectoryLink(sub)
+        return if (isRealFolder) sub else null
     }
 
     /**
-     * Real path of a folder chosen for Filemat's own working files. Rejects a root, the data folder and the folders that contain it,
-     * because Filemat's own moves and deletes there could reach everything inside, the database too.
+     * Real path of a folder chosen for Filemat's own working files. Rejects a root, the data folder, the folders that contain it
+     * and the folders inside it other than the two defaults, because Filemat's own moves and deletes there could reach
+     * everything inside, the database too.
      */
     fun realInternalFolder(folder: FilePath): Result<Path> {
         val real = resolvePath(folder, followSymlinks = true, allowNonExistent = true).valueOrNull?.path
             ?: return Result.reject("This folder can't be used.")
         if (PathPolicy.isRoot(real)) return Result.reject("A drive or the root folder can't be used.")
         if (app.dataFolderPath.startsWith(real)) return Result.reject("The ${Props.appName} data folder, or a folder that contains it, can't be used.")
+        // Its other folders hold the DLLs Filemat loads (`native`), the logs and the database backups
+        if (app.isInDataFolder(real) && PathPolicy.pathKey(real) !in defaultInternalFolderKeys()) {
+            return Result.reject("A folder inside the ${Props.appName} data folder can't be used, except its \"uploads\" and \"cache/thumbnails\" folders.")
+        }
         return Result.ok(real)
     }
+
+    /**
+     * The only folders inside the data folder that may hold working files: the Windows defaults (see [Props.defaultUploadFolderPath])
+     */
+    private fun defaultInternalFolderKeys(): Set<String> = setOf(
+        app.dataFolderPath.resolve("uploads"),
+        app.dataFolderPath.resolve("cache").resolve("thumbnails"),
+    ).map { PathPolicy.pathKey(it) }.toSet()
 
     /**
      * Returns whether a file is inside one of Filemat's own working folders (not the folder itself).
@@ -90,7 +115,7 @@ class State(env: Map<String, String?> = System.getenv(), dataFolderPath: Path = 
         val allowReadDataFolder = env.read("FM_ALLOW_READ_DATA_FOLDER", true)?.toBooleanStrictOrNull() ?: false
         val allowWriteDataFolder = env.read("FM_ALLOW_WRITE_DATA_FOLDER", true)?.toBooleanStrictOrNull() ?: false
 
-        // Full path of the ffmpeg executable, used where the bundled FFmpeg doesn't load (§7.2)
+        // Full path of the ffmpeg executable, used where the bundled FFmpeg doesn't load
         val ffmpegPath = env.read("FM_FFMPEG_PATH", true)?.takeIf { it.isNotBlank() }
 
         private val followSymLinksEnv = (env.read("FM_FOLLOW_SYMBOLIC_LINKS", true)?.toBooleanStrictOrNull())
@@ -126,6 +151,11 @@ class State(env: Map<String, String?> = System.getenv(), dataFolderPath: Path = 
         }
 
         val printLogs = env.read("FM_PRINT_LOGS", true)?.toBooleanStrictOrNull() ?: true
+
+        init {
+            // Request helpers (`realIp`, `isHttps`) have no State, so the list is kept in TrustedProxies
+            TrustedProxies.configure(env.read("FM_TRUSTED_PROXIES", true))
+        }
     }
 
     class ThumbCache {

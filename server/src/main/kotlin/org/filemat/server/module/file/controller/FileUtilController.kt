@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 
 @RestController
 @RequestMapping("/v1/file")
@@ -46,6 +47,9 @@ class FileUtilController(
      * so the browser's own cache is allowed to keep them for a while. The `modified` query
      * parameter changes the URL when the file changes.
      */
+    // A preview that failed for a file the operating system denies the server's account
+    private val unreadableMessage = "Missing permission to read file."
+
     private fun HttpHeaders.applyLargeThumbnailCacheControl(targetSize: Int) {
         if (targetSize <= ThumbnailService.MAX_CACHED_THUMBNAIL_SIZE) return
         set(HttpHeaders.CACHE_CONTROL, "private, max-age=86400")
@@ -65,6 +69,8 @@ class FileUtilController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return rateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the path is looked at, so the answer doesn't tell whether it exists
+        if (shareToken == null && principal == null) return streamUnauthenticated("Unauthenticated")
         val path = FilePath.of(rawPath)
         val targetSize = rawSize?.toIntOrNull()?.coerceIn(1, ThumbnailService.MAX_THUMBNAIL_SIZE) ?: 100
         val ignorePermissions = shareToken != null
@@ -72,16 +78,22 @@ class FileUtilController(
         val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken)
         val canonicalPath = canonicalPathResult.let {
             if (it.notFound) return streamBad("This file was not found.", "")
+            if (it.rejected) return streamBad(it.error, "")
             if (it.isNotSuccessful) return streamInternal(it.error, "")
             it.value
         }
 
         val meta = fileService.getMetadata(principal, canonicalPath, true, ignorePermissions = ignorePermissions).let {
+            if (it.isForbidden) return streamForbidden(it.error)
+            if (it.notFound) return streamBad("This file was not found.", "")
+            if (it.rejected) return streamBad(it.error, "")
             if (it.isNotSuccessful) return streamInternal(it.errorOrNull ?: "Failed to get file metadata to generate a preview.")
             it.value
         }
 
         if (LinkInspector.isNotStoredLocally(canonicalPath.path)) return streamBad("No preview for this file.", "")
+        // A pipe or device would make the reader wait forever, so only a file with data is opened, as for its content
+        if (!LinkInspector.isRegularFile(canonicalPath.path)) return streamBad("No preview for this file.", "")
 
         val filename = path.filename + "_${targetSize}p.jpg"
         val cd = ContentDisposition.inline()
@@ -117,6 +129,7 @@ class FileUtilController(
         } catch (e: FfmpegBusyException) {
             return streamUnavailable(FfmpegBusyException.MESSAGE)
         } catch (e: Exception) {
+            if (!Files.isReadable(canonicalPath.path)) return streamForbidden(unreadableMessage)
             RateLimitedLog.ifDue("file_util_image_thumbnail") {
                 logService.error(
                     type = LogType.SYSTEM,
@@ -162,12 +175,15 @@ class FileUtilController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return rateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the path is looked at, so the answer doesn't tell whether it exists
+        if (shareToken == null && principal == null) return streamUnauthenticated("Unauthenticated")
         val path = FilePath.of(rawPath)
         val targetSize = rawSize?.toIntOrNull()?.coerceIn(1, ThumbnailService.MAX_THUMBNAIL_SIZE) ?: 100
 
         val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken)
         val canonicalPath = canonicalPathResult.let {
             if (it.notFound) return streamBad("This file was not found.", "")
+            if (it.rejected) return streamBad(it.error, "")
             if (it.isNotSuccessful) return streamInternal(it.error, "")
             it.value
         }
@@ -183,6 +199,8 @@ class FileUtilController(
         }
 
         if (LinkInspector.isNotStoredLocally(canonicalPath.path)) return streamBad("No preview for this file.", "")
+        // A pipe or device would make the reader wait forever, so only a file with data is opened, as for its content
+        if (!LinkInspector.isRegularFile(canonicalPath.path)) return streamBad("No preview for this file.", "")
 
         val videoFile = canonicalPath.path.toFile()
         val modifiedDate = videoFile.lastModified()
@@ -210,6 +228,7 @@ class FileUtilController(
         } catch (e: FfmpegBusyException) {
             return streamUnavailable(FfmpegBusyException.MESSAGE)
         } catch (e: Exception) {
+            if (!Files.isReadable(canonicalPath.path)) return streamForbidden(unreadableMessage)
             RateLimitedLog.ifDue("file_util_video_preview") {
                 logService.error(
                     type = LogType.SYSTEM,
@@ -254,6 +273,8 @@ class FileUtilController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return rateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the path is looked at, so the answer doesn't tell whether it exists
+        if (shareToken == null && principal == null) return unauthenticated("Unauthenticated", "")
         val path = FilePath.of(rawPath)
 
         return fileService.getContentMetadata(principal, path, shareToken).let {
@@ -277,12 +298,23 @@ class FileUtilController(
             rateLimiter.consume(RateLimitId.SHARED_FILE_ACCESS, ip).let { if (!it.isAllowed) return rateLimited(it.millisUntilRefill) }
         }
         val principal = request.getPrincipal()
+        // Before the paths are looked at, so the answer doesn't tell whether they exist
+        if (shareToken == null && principal == null) return unauthenticated("Unauthenticated", "")
+        // A share link's visitor is anonymous, and each path can start an FFmpeg probe for one unit of the rate limit
+        val maxPaths = if (principal == null) MAX_ANONYMOUS_BATCH_PATHS else MAX_BATCH_PATHS
         val paths = Json.decodeFromStringOrNull<List<String>>(rawPathList)
-            ?.take(2500)
+            ?.take(maxPaths)
             ?.map { FilePath.of(it) }
             ?: return bad("Parameter 'paths' is invalid.")
 
         val result = fileService.getContentMetadataBatch(principal, paths, shareToken)
         return ok(JsonNonNull.encodeToString(result))
+    }
+
+    companion object {
+        // Paths per batch for a logged-in user
+        const val MAX_BATCH_PATHS = 2500
+        // Paths per batch for a share link's anonymous visitor. The web asks for 100 at a time.
+        const val MAX_ANONYMOUS_BATCH_PATHS = 150
     }
 }

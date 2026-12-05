@@ -2,6 +2,9 @@ package org.filemat.server.config.platform
 
 import com.sun.jna.Memory
 import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.Structure
+import com.sun.jna.win32.StdCallLibrary
 import com.sun.jna.platform.win32.AccCtrl
 import com.sun.jna.platform.win32.Advapi32
 import com.sun.jna.platform.win32.Advapi32Util
@@ -11,6 +14,7 @@ import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinNT
 import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.PointerByReference
 import java.nio.file.Path
 
 /**
@@ -39,7 +43,16 @@ object WindowsNative {
     private const val supportsOpenByFileId = 0x01000000
     private const val maxLongPath = 32_768
     private const val shareAll = WinNT.FILE_SHARE_READ or WinNT.FILE_SHARE_WRITE or WinNT.FILE_SHARE_DELETE
+
     private const val reparsePointAttribute = 0x400
+
+    // NtCreateFile, for a handle that only reads information
+    private const val fileReadAttributes = 0x80
+    private const val fileOpen = 1
+    private const val fileOpenForBackupIntent = 0x4000
+    private const val fileOpenReparsePoint = 0x200000
+    private const val objCaseInsensitive = 0x40
+    private const val errorAccessDenied = 5
     private const val dosDevicePrefix = "\\??\\"
 
     /**
@@ -103,7 +116,7 @@ object WindowsNative {
      * Returns whether a folder has the per-directory case-sensitive flag (`fsutil file setCaseSensitiveInfo`).
      * Null when the folder can't be opened or its filesystem has no such flag (FAT, exFAT, older Windows).
      */
-    fun isCaseSensitiveDirectory(folder: Path): Boolean? = withHandle(folder, WinNT.FILE_FLAG_BACKUP_SEMANTICS) { handle ->
+    fun isCaseSensitiveDirectory(folder: Path): Boolean? = withHandle(folder, WinNT.FILE_FLAG_BACKUP_SEMANTICS, queryFallback = true) { handle ->
         val info = Memory(4)
         if (!Kernel32.INSTANCE.GetFileInformationByHandleEx(handle, fileCaseSensitiveInfo, info, WinDef.DWORD(4))) return null
         (info.getInt(0) and caseSensitiveDirFlag) != 0
@@ -124,7 +137,7 @@ object WindowsNative {
      * Returns `<volumeSerial>:<fileId>` in hex, the NTFS and ReFS file ID that `fsutil file queryFileID` prints.
      * Links and junctions are not followed.
      */
-    fun fileId(path: Path): String? = withHandle(path, WinNT.FILE_FLAG_BACKUP_SEMANTICS or WinNT.FILE_FLAG_OPEN_REPARSE_POINT) { handle ->
+    fun fileId(path: Path): String? = withHandle(path, WinNT.FILE_FLAG_BACKUP_SEMANTICS or WinNT.FILE_FLAG_OPEN_REPARSE_POINT, queryFallback = true) { handle ->
         // FILE_ID_INFO: a 64-bit volume serial, then a 128-bit file ID
         val info = Memory(24)
         if (!Kernel32.INSTANCE.GetFileInformationByHandleEx(handle, fileIdInfo, info, WinDef.DWORD(24))) return null
@@ -215,6 +228,36 @@ object WindowsNative {
     }.getOrNull()
 
     /**
+     * Gives [target] the permissions of [source]: its own (explicit) entries, and whether it inherits from its folder.
+     * The entries [source] inherited are not copied as its own: [target] inherits those of its folder, which is the same folder
+     * when [target] is a temp file next to [source]. Null when they can't be read or set.
+     */
+    fun copyDacl(source: Path, target: Path): Unit? = runCatching {
+        val dacl = PointerByReference()
+        val descriptor = PointerByReference()
+        val readError = Advapi32.INSTANCE.GetNamedSecurityInfo(
+            longPath(source), AccCtrl.SE_OBJECT_TYPE.SE_FILE_OBJECT, WinNT.DACL_SECURITY_INFORMATION, null, null, dacl, null, descriptor,
+        )
+        if (readError != 0) return null
+        try {
+            // A self-relative security descriptor: revision, padding, then the control flags
+            val control = descriptor.value.getShort(2).toInt()
+            val inheritance = if ((control and WinNT.SE_DACL_PROTECTED) != 0) {
+                WinNT.PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                WinNT.UNPROTECTED_DACL_SECURITY_INFORMATION
+            }
+            // With inheritance, Windows drops the inherited entries of the given list and takes the folder's
+            val writeError = Advapi32.INSTANCE.SetNamedSecurityInfo(
+                longPath(target), AccCtrl.SE_OBJECT_TYPE.SE_FILE_OBJECT, WinNT.DACL_SECURITY_INFORMATION or inheritance, null, null, dacl.value, null,
+            )
+            if (writeError != 0) return null
+        } finally {
+            Kernel32.INSTANCE.LocalFree(descriptor.value)
+        }
+    }.getOrNull()
+
+    /**
      * Adds the `\\?\` prefix to a path of [limit] characters or more, which lifts the 260 character limit of Win32 calls.
      * Network paths (`\\server\share`) are left as they are. Folders have a lower limit than files: [folderPathLimit] and [filePathLimit].
      */
@@ -224,11 +267,98 @@ object WindowsNative {
     private fun longPath(path: Path): String = withLongPathPrefix(path.toString(), folderPathLimit)
 
     /**
-     * Opens a file or folder with no access rights and full sharing, so files that other programs hold open still answer
+     * The NT name of an absolute Win32 path: `\??\C:\a` or `\??\UNC\server\share\a`
      */
-    private inline fun <T> withHandle(path: Path, flags: Int, access: Int = 0, block: (WinNT.HANDLE) -> T): T? = runCatching {
-        val handle = Kernel32.INSTANCE.CreateFile(longPath(path), access, shareAll, null, WinNT.OPEN_EXISTING, flags, null)
-        if (handle == null || handle == WinBase.INVALID_HANDLE_VALUE) return null
+    internal fun ntPath(path: String): String = when {
+        path.startsWith("\\\\?\\") -> dosDevicePrefix + path.removePrefix("\\\\?\\")
+        path.startsWith("\\\\") -> dosDevicePrefix + "UNC\\" + path.removePrefix("\\\\")
+        else -> dosDevicePrefix + path
+    }
+
+    @Structure.FieldOrder("Length", "MaximumLength", "Buffer")
+    class UnicodeString : Structure() {
+        @JvmField var Length: Short = 0
+        @JvmField var MaximumLength: Short = 0
+        @JvmField var Buffer: Pointer? = null
+    }
+
+    @Structure.FieldOrder("Length", "RootDirectory", "ObjectName", "Attributes", "SecurityDescriptor", "SecurityQualityOfService")
+    class ObjectAttributes : Structure() {
+        @JvmField var Length: Int = 0
+        @JvmField var RootDirectory: Pointer? = null
+        @JvmField var ObjectName: Pointer? = null
+        @JvmField var Attributes: Int = 0
+        @JvmField var SecurityDescriptor: Pointer? = null
+        @JvmField var SecurityQualityOfService: Pointer? = null
+    }
+
+    @Structure.FieldOrder("Status", "Information")
+    class IoStatusBlock : Structure() {
+        @JvmField var Status: Pointer? = null
+        @JvmField var Information: Pointer? = null
+    }
+
+    interface Ntdll : StdCallLibrary {
+        fun NtCreateFile(
+            fileHandle: WinNT.HANDLEByReference,
+            desiredAccess: Int,
+            objectAttributes: ObjectAttributes,
+            ioStatusBlock: IoStatusBlock,
+            allocationSize: Pointer?,
+            fileAttributes: Int,
+            shareAccess: Int,
+            createDisposition: Int,
+            createOptions: Int,
+            eaBuffer: Pointer?,
+            eaLength: Int,
+        ): Int
+    }
+
+    private val ntdll: Ntdll by lazy { Native.load("ntdll", Ntdll::class.java) }
+
+    /**
+     * Opens a file or folder with only `FILE_READ_ATTRIBUTES`, for reading information about it. Null when it can't be opened.
+     */
+    private fun openForQuery(path: Path, openReparsePoint: Boolean): WinNT.HANDLE? {
+        val name = ntPath(path.toString())
+        // A UNICODE_STRING counts bytes in a 16-bit field
+        if (name.length * 2 > Short.MAX_VALUE - 2) return null
+        val buffer = Memory((name.length + 1) * 2L).apply { setWideString(0, name) }
+        val unicode = UnicodeString().apply {
+            Length = (name.length * 2).toShort()
+            MaximumLength = ((name.length + 1) * 2).toShort()
+            Buffer = buffer
+            write()
+        }
+        val attributes = ObjectAttributes().apply {
+            Length = size()
+            ObjectName = unicode.pointer
+            Attributes = objCaseInsensitive
+        }
+        val handle = WinNT.HANDLEByReference()
+        val options = fileOpenForBackupIntent or (if (openReparsePoint) fileOpenReparsePoint else 0)
+        val status = ntdll.NtCreateFile(handle, fileReadAttributes, attributes, IoStatusBlock(), null, 0, shareAll, fileOpen, options, null, 0)
+        // The name is only referenced from native memory, so keep it alive until the call is done
+        java.lang.ref.Reference.reachabilityFence(unicode)
+        java.lang.ref.Reference.reachabilityFence(buffer)
+        // NTSTATUS: negative is an error
+        if (status < 0) return null
+        return handle.value?.takeIf { it != WinBase.INVALID_HANDLE_VALUE }
+    }
+
+    /**
+     * Opens a file or folder with no access rights and full sharing, so files that other programs hold open still answer.
+     *
+     * [queryFallback] is for a handle that only reads information. When `CreateFile` is refused, it opens again with
+     * `NtCreateFile` and only `FILE_READ_ATTRIBUTES`, because `CreateFile` always asks for `SYNCHRONIZE` too, and a file whose
+     * ACL denies that (`icacls /deny user:(D)` denies Delete and Synchronize) can't be opened by it at all.
+     */
+    private inline fun <T> withHandle(path: Path, flags: Int, access: Int = 0, queryFallback: Boolean = false, block: (WinNT.HANDLE) -> T): T? = runCatching {
+        var handle = Kernel32.INSTANCE.CreateFile(longPath(path), access, shareAll, null, WinNT.OPEN_EXISTING, flags, null)
+        if (handle == null || handle == WinBase.INVALID_HANDLE_VALUE) {
+            if (!queryFallback || Native.getLastError() != errorAccessDenied) return null
+            handle = openForQuery(path, openReparsePoint = flags and WinNT.FILE_FLAG_OPEN_REPARSE_POINT != 0) ?: return null
+        }
         try {
             block(handle)
         } finally {

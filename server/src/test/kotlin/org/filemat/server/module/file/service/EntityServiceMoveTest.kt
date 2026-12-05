@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.AbstractPlatformTransactionManager
 import org.springframework.transaction.support.DefaultTransactionStatus
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -67,6 +68,7 @@ class EntityServiceMoveTest {
             1
         }
         every { entityRepository.getByFileKey(any()) } returns null
+        every { entityRepository.getByPathKey(any()) } returns null
         // The moved files can't be read, so the stored keys stay
         every { filesystemService.isSupportedFilesystem(any()) } returns null
     }
@@ -183,6 +185,21 @@ class EntityServiceMoveTest {
     }
 
     @Test
+    fun `an entity left at the new path by a file deleted outside Filemat loses its path`() {
+        val draft = entity("/docs/draft.docx")
+        val stale = entity("/docs/final.docx")
+        givenEntities("/docs/draft.docx", draft)
+        every { entityRepository.getByPathKey(PathPolicy.pathKey("/docs/final.docx")) } returns stale
+        service.map_put(stale)
+
+        assertSuccess(service.move(FilePath.of("/docs/draft.docx"), FilePath.of("/docs/final.docx"), UserAction.NONE))
+
+        assertEquals(mapOf(stale.entityId.toString() to null, draft.entityId.toString() to "/docs/final.docx"), updatedPaths)
+        assertEquals(draft.entityId, service.map_getByPath(PathPolicy.pathKey("/docs/final.docx"))?.entityId)
+        verify { entityPermissionService.memory_removeEntity(PathPolicy.pathKey("/docs/final.docx"), stale.entityId) }
+    }
+
+    @Test
     fun `moving a folder into itself fails`() {
         assertError(service.move(FilePath.of("/a"), FilePath.of("/a/b"), UserAction.NONE))
         assertError(service.move(FilePath.of("/a"), FilePath.of("/a"), UserAction.NONE))
@@ -197,5 +214,80 @@ class EntityServiceMoveTest {
         assertSuccess(service.move(FilePath.of("/ab"), FilePath.of("/a/b2"), UserAction.NONE))
 
         assertEquals("/a/b2", updatedPaths[sibling.entityId.toString()])
+    }
+
+    @Test
+    fun `a move that throws is logged`() {
+        val logService = mockk<org.filemat.server.module.log.service.LogService>(relaxed = true)
+        val failingManager = object : AbstractPlatformTransactionManager() {
+            override fun doGetTransaction(): Any = Any()
+            override fun doBegin(transaction: Any, definition: TransactionDefinition) = throw IllegalStateException("database is locked")
+            override fun doCommit(status: DefaultTransactionStatus) {}
+            override fun doRollback(status: DefaultTransactionStatus) {}
+        }
+        val failingService = EntityService(
+            entityRepository = entityRepository,
+            logService = logService,
+            entityPermissionService = entityPermissionService,
+            filesystemService = filesystemService,
+            platformTransactionManager = failingManager,
+            fileShareService = mockk(),
+            fileSecurityService = mockk(),
+        )
+
+        assertError(failingService.move(FilePath.of("/a"), FilePath.of("/b"), UserAction.NONE))
+
+        verify {
+            logService.error(
+                type = any(), action = UserAction.NONE, description = "Failed to move file in database.",
+                message = match { it.contains("database is locked") }, initiatorId = any(), initiatorIp = any(), targetId = any(), meta = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `an orphaned entity that gets a path again loads its permissions into the tree`() {
+        val path = PathPolicy.toApiString(dir.resolve("found.txt"))
+        val orphan = entity(path).copy(path = null, pathKey = null)
+
+        assertSuccess(service.updatePath(orphan.entityId, path, orphan, UserAction.NONE))
+
+        verify { entityPermissionService.memory_loadEntity(PathPolicy.pathKey(path), orphan.entityId) }
+    }
+
+    // Before Filemat puts new files on a path, and after it deletes a folder
+
+    @Test
+    fun `entities below a path whose files are gone lose their path, the others stay`() {
+        val folder = dir.resolve("x")
+        Files.createDirectories(folder)
+        Files.writeString(folder.resolve("kept.txt"), "here")
+        val top = entity(PathPolicy.toApiString(folder))
+        val kept = entity(PathPolicy.toApiString(folder.resolve("kept.txt")), fileKey = "k1")
+        val gone = entity(PathPolicy.toApiString(folder.resolve("report.pdf")), fileKey = "k2")
+        val goneBelow = entity(PathPolicy.toApiString(folder.resolve("sub").resolve("a.txt")))
+        givenEntities(PathPolicy.toApiString(folder), top, kept, gone, goneBelow)
+        listOf(top, kept, gone, goneBelow).forEach { service.map_put(it) }
+
+        assertSuccess(service.orphanMissingBelow(FilePath.of(PathPolicy.toApiString(folder)), UserAction.NONE))
+
+        assertEquals(setOf(gone.entityId.toString(), goneBelow.entityId.toString()), updatedPaths.keys)
+        assertNull(updatedPaths[gone.entityId.toString()])
+        assertNull(service.map_getByPath(gone.pathKey!!))
+        assertEquals(kept.entityId, service.map_getByPath(kept.pathKey!!)?.entityId)
+        verify { entityPermissionService.memory_removeEntity(gone.pathKey!!, gone.entityId) }
+        verify { entityPermissionService.memory_removeEntity(goneBelow.pathKey!!, goneBelow.entityId) }
+        // The file key stays, so the file is found again if it turns up
+        verify(exactly = 0) { entityRepository.updateFileKey(gone.entityId, any(), any()) }
+    }
+
+    @Test
+    fun `a path with no file and no entities below it changes nothing`() {
+        val missing = PathPolicy.toApiString(dir.resolve("new"))
+        givenEntities(missing)
+
+        assertSuccess(service.orphanMissingBelow(FilePath.of(missing), UserAction.NONE))
+
+        verify(exactly = 0) { entityRepository.updatePath(any(), any(), any()) }
     }
 }

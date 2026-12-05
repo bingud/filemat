@@ -26,9 +26,14 @@ import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.permission.model.SystemPermission
 import org.filemat.server.module.permission.service.EntityPermissionService
 import org.filemat.server.module.savedFile.SavedFileService
+import org.filemat.server.module.sharedFile.model.FileShare
+import org.filemat.server.module.sharedFile.model.MissingFileShare
 import org.filemat.server.module.sharedFile.service.FileShareService
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.stereotype.Service
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import kotlin.io.path.pathString
 
 @Service
@@ -105,20 +110,9 @@ class FileEntryListsService(
      * @return List of files that are shared by a user, or globally
      */
     fun getSharedFileList(user: Principal, getAll: Boolean, userAction: UserAction): Result<List<FullFileMetadata>> {
-        if (getAll && !user.hasPermission(state, SystemPermission.MANAGE_ALL_FILE_SHARES)) return Result.reject("You do not have permission to view all shared files.")
-
-        val shares = let {
-            if (getAll) {
-                fileShareService.getAllShares(userAction).let {
-                    if (it.isNotSuccessful) return it.cast()
-                    it.value
-                }
-            } else {
-                fileShareService.getSharesByUserId(user.userId, userAction).let {
-                    if (it.isNotSuccessful) return it.cast()
-                    it.value
-                }
-            }
+        val shares = sharesOf(user, getAll, userAction).let {
+            if (it.isNotSuccessful) return it.cast()
+            it.value
         }
 
         val entities = shares
@@ -155,6 +149,42 @@ class FileEntryListsService(
     }
 
     /**
+     * The shares of [user] (all shares with [getAll]) whose file is gone: its entity has no path, or nothing is at the path.
+     * [getSharedFileList] can't show them, since there is no file to show, so the Shared page lists these apart with a delete button.
+     * A share whose entity can't be read is left out, because it can't be deleted either.
+     */
+    fun getMissingSharedFiles(user: Principal, getAll: Boolean, userAction: UserAction): Result<List<MissingFileShare>> {
+        val shares = sharesOf(user, getAll, userAction).let {
+            if (it.isNotSuccessful) return it.cast()
+            it.value
+        }
+
+        return shares.mapNotNull { share ->
+            val entity = entityService.getById(entityId = share.fileId, userAction).valueOrNull ?: return@mapNotNull null
+            val path = entity.path
+            if (path != null && Files.exists(Path.of(path), LinkOption.NOFOLLOW_LINKS)) return@mapNotNull null
+
+            MissingFileShare(
+                shareId = share.shareId,
+                fileId = share.fileId,
+                userId = share.userId,
+                path = path,
+                createdDate = share.createdDate,
+                maxAge = share.maxAge,
+                isPassword = share.isPassword,
+            )
+        }.sortedByDescending { it.createdDate }.toResult()
+    }
+
+    /**
+     * The shares made by [user], or every share with [getAll], which needs `MANAGE_ALL_FILE_SHARES`
+     */
+    private fun sharesOf(user: Principal, getAll: Boolean, userAction: UserAction): Result<List<FileShare>> {
+        if (getAll && !user.hasPermission(state, SystemPermission.MANAGE_ALL_FILE_SHARES)) return Result.reject("You do not have permission to view all shared files.")
+        return if (getAll) fileShareService.getAllShares(userAction) else fileShareService.getSharesByUserId(user.userId, userAction)
+    }
+
+    /**
      * @return List of top-level files that a user has access to
      */
     fun getPermittedFileList(user: Principal): Result<List<FullFileMetadata>> {
@@ -164,9 +194,14 @@ class FileEntryListsService(
             // Get entity
             val entity = entityService.getById(entityId, UserAction.GET_PERMITTED_ENTITIES).valueOrNull ?: return@mapNotNull null
             if (entity.path == null) return@mapNotNull null
+            val path = FilePath.of(entity.path)
+
+            // A grant doesn't reach past the block rules: a file in a folder the admin hid, marked sensitive
+            // or stopped exposing is left out, like everywhere else. The grant itself was checked by getPermittedEntities.
+            if (fileService.isAllowedToAccessFile(user = user, canonicalPath = path, ignorePermissions = true).isNotSuccessful) return@mapNotNull null
 
             // Get metadata
-            val meta = filesystemService.getMetadata(FilePath.of(entity.path)) ?: return@mapNotNull null
+            val meta = filesystemService.getMetadata(path) ?: return@mapNotNull null
 
             // Get saved status
             val isSaved = savedFileService.isSaved(user.userId, entity.path)

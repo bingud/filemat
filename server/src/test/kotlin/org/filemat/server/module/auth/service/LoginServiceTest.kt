@@ -74,10 +74,13 @@ class LoginServiceTest {
     /** Makes [user] the account found for "alice" / "alice@example.com", with "correct-password" as its password. */
     private fun existing(user: User = user()): User {
         every { userService.getUserByUsername("alice", any()) } returns Result.ok(user)
-        every { userService.getUserByEmail("alice@example.com", any()) } returns Result.ok(user)
+        every { userService.getUserByLoginEmail("alice@example.com", any()) } returns Result.ok(user)
         every { userService.getUserByUserId(user.userId, any()) } returns Result.ok(user)
         every { passwordEncoder.matches("correct-password", "stored-hash") } returns true
         every { passwordEncoder.matches(neq("correct-password"), any()) } returns false
+        // The hash an unknown account's password is checked against
+        every { passwordEncoder.encode(any()) } returns "dummy-hash"
+        every { passwordEncoder.matches(any(), "dummy-hash") } returns false
         every { authTokenService.createToken(user.userId, any(), any()) } answers {
             Result.ok(AuthToken("session-${user.userId}", user.userId, 1, "ua", 3600))
         }
@@ -155,6 +158,44 @@ class LoginServiceTest {
         }
 
         @Test
+        fun `unknown account checks the password against a hash like a known one`() {
+            existing()
+            every { userService.getUserByUsername("ghost", any()) } returns Result.notFound()
+            every { userService.getUserByLoginEmail("ghost@example.com", any()) } returns Result.notFound()
+
+            assertEquals(401, login(username = "ghost").statusCode.value())
+            assertEquals(401, login(username = "ghost@example.com").statusCode.value())
+
+            verify(exactly = 2) { passwordEncoder.matches("correct-password", "dummy-hash") }
+            // Made once with the configured encoder, from a random password, not from what was typed
+            verify(exactly = 1) { passwordEncoder.encode(neq("correct-password")) }
+            assertNoSessionCreated()
+        }
+
+        @Test
+        fun `a typed password that is the dummy's never logs in an unknown account`() {
+            every { userService.getUserByUsername("ghost", any()) } returns Result.notFound()
+            every { passwordEncoder.encode(any()) } returns "dummy-hash"
+            // Even if the check matched, the answer stays the same
+            every { passwordEncoder.matches(any(), "dummy-hash") } returns true
+
+            val result = login(username = "ghost")
+
+            assertEquals(401, result.statusCode.value())
+            assertEquals("incorrect-password", result.errorCode())
+            assertNoSessionCreated()
+        }
+
+        @Test
+        fun `a failed user lookup hashes nothing`() {
+            every { userService.getUserByUsername("alice", any()) } returns Result.error("Database is down.")
+
+            assertEquals(500, login().statusCode.value())
+
+            verify(exactly = 0) { passwordEncoder.matches(any(), any()) }
+        }
+
+        @Test
         fun `banned user is refused even with the correct password`() {
             existing(user(banned = true))
 
@@ -201,7 +242,7 @@ class LoginServiceTest {
             assertEquals("password-invalid", login(password = "abc").errorCode())
 
             verify(exactly = 0) { userService.getUserByUsername(any(), any()) }
-            verify(exactly = 0) { userService.getUserByEmail(any(), any()) }
+            verify(exactly = 0) { userService.getUserByLoginEmail(any(), any()) }
         }
     }
 
@@ -259,13 +300,21 @@ class LoginServiceTest {
             val loginToken = response.getCookie(Props.Cookies.tempLoginToken)!!.value
             val code = TotpUtil.generator.generateCurrent(TOTPSecret.fromBase32EncodedString(totpSecret)).value
 
-            val first = service.verifyTotpMfa(loginToken, code, "ua", response)
-            val replay = service.verifyTotpMfa(loginToken, code, "ua", response)
+            val first = service.verifyTotpMfa(loginToken, code, "ua", ip, emptyMap(), 1234, response)
+            val replay = service.verifyTotpMfa(loginToken, code, "ua", ip, emptyMap(), 1234, response)
 
             assertEquals(200, first.statusCode.value())
             assertNotNull(response.getCookie(Props.Cookies.authToken))
             assertEquals(401, replay.statusCode.value())
             verify(exactly = 1) { authTokenService.createToken(user.userId, any(), any()) }
+            // Audited and dated like a login without 2FA
+            verify(exactly = 1) { userService.setLastLoginDate(user.userId, 1234) }
+            verify(exactly = 1) {
+                logService.createLog(
+                    level = any(), type = any(), action = any(), createdDate = any(), description = "Successful login", message = any(),
+                    initiatorId = any(), initiatorIp = ip, targetId = any(), meta = match { it?.get("target-userId") == user.userId.toString() },
+                )
+            }
         }
 
         @Test
@@ -274,7 +323,7 @@ class LoginServiceTest {
             login()
             val loginToken = response.getCookie(Props.Cookies.tempLoginToken)!!.value
 
-            val result = service.verifyTotpMfa(loginToken, "000000", "ua", response)
+            val result = service.verifyTotpMfa(loginToken, "000000", "ua", ip, emptyMap(), 1234, response)
 
             assertEquals(400, result.statusCode.value())
             assertEquals("invalid-totp", result.errorCode())
@@ -283,7 +332,7 @@ class LoginServiceTest {
 
         @Test
         fun `unknown or expired temporary token is refused`() {
-            val result = service.verifyTotpMfa(StringUtils.randomString(128), "123456", "ua", response)
+            val result = service.verifyTotpMfa(StringUtils.randomString(128), "123456", "ua", ip, emptyMap(), 1234, response)
 
             assertEquals(401, result.statusCode.value())
             assertEquals("login-expired", result.errorCode())
@@ -295,7 +344,7 @@ class LoginServiceTest {
             login()
             val loginToken = response.getCookie(Props.Cookies.tempLoginToken)!!.value
 
-            val statuses = (1..9).map { service.verifyTotpMfa(loginToken, "000000", "ua", response).statusCode.value() }
+            val statuses = (1..9).map { service.verifyTotpMfa(loginToken, "000000", "ua", ip, emptyMap(), 1234, response).statusCode.value() }
 
             assertEquals(429, statuses.last())
             assertNoSessionCreated()

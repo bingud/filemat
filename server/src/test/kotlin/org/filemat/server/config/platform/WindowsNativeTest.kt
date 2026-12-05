@@ -108,4 +108,35 @@ class WindowsNativeTest {
         assertNull(WindowsNative.reparseTag(tempDir.resolve("missing")))
         assertEquals(0, WindowsNative.reparseTag(Files.writeString(tempDir.resolve("file.txt"), "x")))
     }
+
+    @Test
+    fun `NT names of drive, long and network paths`() {
+        assertEquals("\\??\\C:\\Users\\a.txt", WindowsNative.ntPath("C:\\Users\\a.txt"))
+        assertEquals("\\??\\C:\\long\\path", WindowsNative.ntPath("\\\\?\\C:\\long\\path"))
+        assertEquals("\\??\\UNC\\server\\share\\a.txt", WindowsNative.ntPath("\\\\server\\share\\a.txt"))
+        assertEquals("\\??\\UNC\\server\\share\\a.txt", WindowsNative.ntPath("\\\\?\\UNC\\server\\share\\a.txt"))
+    }
+
+    @Test
+    fun `a file Windows won't open for CreateFile still has a key, and a missing one still has none`() {
+        val file = Files.writeString(tempDir.resolve("locked.txt"), "x")
+        val key = WindowsNative.fileId(file)
+        val view = Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val me = tempDir.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
+        val original = view.acl
+        view.acl = listOf(
+            java.nio.file.attribute.AclEntry.newBuilder()
+                .setType(java.nio.file.attribute.AclEntryType.DENY)
+                .setPrincipal(me)
+                .setPermissions(java.nio.file.attribute.AclEntryPermission.SYNCHRONIZE)
+                .build()
+        ) + original
+        try {
+            assertNotNull(key)
+            assertEquals(key, WindowsNative.fileId(file))
+        } finally {
+            view.acl = original
+        }
+        assertNull(WindowsNative.fileId(tempDir.resolve("missing.txt")))
+    }
 }

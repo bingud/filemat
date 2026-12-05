@@ -4,7 +4,9 @@ import org.filemat.server.common.InternalFolder
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.util.FileErrors
+import org.filemat.server.common.util.FileFailure
 import org.filemat.server.common.util.FileFailures
+import org.filemat.server.common.util.failedItemsSummary
 import org.filemat.server.config.Props
 import org.filemat.server.config.platform.LinkInspector
 import org.filemat.server.module.auth.model.Principal
@@ -56,9 +58,11 @@ class FilesystemDeletionService(
         user: Principal,
         ignorePermissions: Boolean?,
         internalFolder: InternalFolder?,
-    ): Result<Unit> = fileLockService.tryWithLock(target.path, LockType.WRITE) {
+        // checkChildren: a folder is not deleted while a file inside it is being edited, uploaded into or moved
+    ): Result<Unit> = fileLockService.tryWithLock(target.path, LockType.WRITE, checkChildren = true) {
         val isWriteDataFolderProtected = state.app.allowWriteDataFolder == false
-        if (!target.path.exists()) return@tryWithLock Result.notFound()
+        // A link whose target is gone still exists itself
+        if (!target.path.exists(LinkOption.NOFOLLOW_LINKS)) return@tryWithLock Result.notFound()
 
         val isFilematFile = internalFolder != null
         if (internalFolder != null && !state.isInInternalFolder(internalFolder, target.path)) {
@@ -89,10 +93,18 @@ class FilesystemDeletionService(
             )
         }
 
+        // Entities below the folder whose files were already gone (deleted or moved outside Filemat) would otherwise stay on their paths,
+        // and a new file there would take one over with its grants and share links. Files that are still there keep theirs.
+        if (isFolder && !isFilematFile) {
+            entityService.orphanMissingBelow(target, UserAction.DELETE_FILE).let {
+                if (it.isNotSuccessful) logStaleEntity(target, it.errorOrNull)
+            }
+        }
+
         return@tryWithLock if (failedCount == 0) {
             Result.ok()
         } else {
-            failures.toResult("$failedCount items could not be deleted.", isSingleFile = !isFolder)
+            failures.toResult(failedItemsSummary(failedCount, "deleted"), isSingleFile = !isFolder)
         }
     }.onFailure { Result.reject("This file is currently being modified.") }
 
@@ -128,6 +140,8 @@ class FilesystemDeletionService(
                     }
                 }
             } catch (e: Exception) {
+                // A folder the account running Filemat can't open
+                if (FileErrors.isAccessDenied(e)) failures.add(FileFailure.DELETE_DENIED)
                 return failedCount + 1
             }
 
@@ -151,19 +165,34 @@ class FilesystemDeletionService(
         if (deleteResult.isSuccessful) {
             thumbnailService.deleteCacheForPath(filePath)
 
+            // The file is gone, so the delete counts as done. A database error only leaves its entry behind, which is logged.
             val entity = entityService.getByPath(filePath.pathKey, UserAction.DELETE_FILE).let {
-                if (it.hasError) return failedCount
+                if (it.hasError) {
+                    logStaleEntity(filePath, it.error)
+                    return failedCount
+                }
                 it.valueOrNull
             }
 
             if (entity != null) {
-                entityService.delete(entity, UserAction.DELETE_FILE)
+                entityService.delete(entity, UserAction.DELETE_FILE).let {
+                    if (it.isNotSuccessful) logStaleEntity(filePath, it.error)
+                }
             }
         } else {
             failedCount++
         }
 
         return failedCount
+    }
+
+    private fun logStaleEntity(filePath: FilePath, error: String?) {
+        logService.warn(
+            type = LogType.SYSTEM,
+            action = UserAction.DELETE_FILE,
+            description = "A file was deleted, but its database entry could not be removed.",
+            message = "${filePath.pathString}: ${error.orEmpty()}",
+        )
     }
 
     @OptIn(ExperimentalPathApi::class)
@@ -186,14 +215,14 @@ class FilesystemDeletionService(
         } catch (e: DirectoryNotEmptyException) {
             Result.reject("Folder cannot be deleted because it is not empty.")
         } catch (e: FileSystemException) {
-            // Read-only files stay read-only (Q38)
+            // Read-only files stay read-only
             FileErrors.failureOf(e, path)?.let {
                 failures.add(it)
                 return FileErrors.resultOf(it)
             }
-            val isPermissionError = e.suppressed.any { it is AccessDeniedException } || e is AccessDeniedException
-            if (isPermissionError) {
-                Result.error("Missing permission to delete file.")
+            if (FileErrors.isAccessDenied(e)) {
+                failures.add(FileFailure.DELETE_DENIED)
+                FileErrors.resultOf(FileFailure.DELETE_DENIED)
             } else {
                 Result.error("Failed to delete file due to filesystem error.")
             }

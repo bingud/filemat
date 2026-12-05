@@ -1,6 +1,7 @@
 package org.filemat.server.common.controller
 
 import org.filemat.server.common.util.controller.AController
+import org.filemat.server.config.auth.PasswordHashBusyException
 import org.filemat.server.module.file.service.file.media.FfmpegBusyException
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.MissingServletRequestParameterException
@@ -34,6 +35,16 @@ class ControllerAdvice : AController() {
         ex: FfmpegBusyException
     ): ResponseEntity<String> {
         return unavailable(FfmpegBusyException.MESSAGE)
+    }
+
+    /**
+     * Every password hashing slot stayed taken
+     */
+    @ExceptionHandler(PasswordHashBusyException::class)
+    fun controllerAdvice_passwordHashBusy(
+        ex: PasswordHashBusyException
+    ): ResponseEntity<String> {
+        return tooManyRequests(PasswordHashBusyException.MESSAGE)
     }
 
 }

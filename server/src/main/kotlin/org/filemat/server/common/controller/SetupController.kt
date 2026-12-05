@@ -100,7 +100,7 @@ class SetupController(
     fun submitApplicationSetupMapping(
         request: HttpServletRequest,
         response: HttpServletResponse,
-        @RequestParam("email") email: String,
+        @RequestParam("email") rawEmail: String,
         @RequestParam("username") username: String,
         @RequestParam("password") plainPassword: String,
         @RequestParam("folder-visibility-list") rawFolderVisibilities: String,
@@ -112,6 +112,8 @@ class SetupController(
         @RequestParam("thumbnail-cache-max-size-mb", required = false) rawThumbnailCacheMaxSizeMb: String?,
         @RequestParam("thumbnail-cache-max-age", required = false) rawThumbnailCacheMaxAge: String?,
     ): ResponseEntity<String> = submitLock.run (default = bad("${Props.appName} is already being set up.", "lock")) {
+        // Stored as typed, with the domain lowercased
+        val email = StringUtils.normalizeEmail(rawEmail)
         val ip = request.realIp()
         if (state.app.isSetup) return@run bad("${Props.appName} has already been set up. You can log in with an admin account.", "already-setup")
 
@@ -141,19 +143,21 @@ class SetupController(
                 ?: return@run bad("Thumbnail cache expiration must be a number.", "validation")
         }
 
+        // Rate limit, before the setup code is checked, so guesses here are limited too
+        rateLimiter.consume(RateLimitId.SETUP, ip).let {
+            if (!it.isAllowed) return@run rateLimited(it.millisUntilRefill)
+        }
+
         val codeVerification = appService.verifySetupCode(setupCode)
         if (codeVerification.rejected) return@run bad(codeVerification.error, "setup-code-invalid")
         if (codeVerification.isNotSuccessful) return@run internal(codeVerification.error, "code-verification-failure")
 
         val folderVisibilities = Json.decodeFromStringOrNull<List<PlainFolderVisibility>>(rawFolderVisibilities)
             ?: return@run bad("Configuration for folder visibility is invalid.", "validation")
+        folderVisibilities.firstNotNullOfOrNull { fileVisibilityService.networkPathProblem(it.path) ?: fileVisibilityService.rulePathProblem(it.path) }
+            ?.let { return@run bad(it, "validation") }
         val followSymlinks = rawFollowSymlinks.toBooleanStrictOrNull()
             ?: return@run bad("Option for following symbolic links must be true or false.", "validation")
-
-        // Rate limit
-        rateLimiter.consume(RateLimitId.SETUP, ip).let {
-            if (!it.isAllowed) return@run rateLimited(it.millisUntilRefill)
-        }
 
         // Check for folder visibility duplicates
         folderVisibilities.let {
@@ -269,7 +273,7 @@ class SetupController(
             createdDate = now,
             description = "Admin account created during application setup.",
             message = "Email: [$email]\nusername: [$username]\naccount ID: [${user.userId}]",
-            meta = mapOf("setup-code" to setupCode)
+            meta = null,
         )
 
         appService.deleteSetupCode()

@@ -55,7 +55,7 @@ class AdminUserController(
             ip = ip
         )
 
-        adminUserService.updateProperty(meta, property, value).let {
+        adminUserService.updateProperty(admin, meta, property, value).let {
             if (it.hasError) return internal(it.error)
             if (it.isNotSuccessful) return bad(it.error)
             return ok("ok")
@@ -79,10 +79,37 @@ class AdminUserController(
         val enforce = rawEnforce.toBooleanStrictOrNull()
             ?: return bad("Option for 2FA enforcement is missing.")
 
-        adminUserService.resetTotpMfa(meta, enforce).let {
+        adminUserService.resetTotpMfa(admin, meta, enforce).let {
+            if (it.notFound) return bad("This user was not found.")
             if (it.rejected) return bad(it.error)
             if (it.hasError) return internal(it.error)
+            return ok("ok")
+        }
+    }
+
+    /**
+     * Requires 2FA for a user, or stops requiring it, without resetting the 2FA they have
+     */
+    @PostMapping("/set-totp-mfa-required")
+    fun adminSetUserMfaRequiredMapping(
+        request: HttpServletRequest,
+        @RequestParam("userId") rawUserId: String,
+        @RequestParam("required") rawRequired: String,
+    ): ResponseEntity<String> {
+        val admin = request.getPrincipal()!!
+        val meta = RequestMeta(
+            targetId = parseUlidOrNull(rawUserId) ?: return bad("Invalid user ID"),
+            initiatorId = admin.userId,
+            ip = request.realIp(),
+            action = UserAction.SET_TOTP_MFA_REQUIRED
+        )
+        val required = rawRequired.toBooleanStrictOrNull()
+            ?: return bad("Option for requiring 2FA must be true or false.")
+
+        adminUserService.setTotpMfaRequired(admin, meta, required).let {
             if (it.notFound) return bad("This user was not found.")
+            if (it.rejected) return bad(it.error)
+            if (it.hasError) return internal(it.error)
             return ok("ok")
         }
     }
@@ -100,16 +127,16 @@ class AdminUserController(
         val logout = rawLogout.toBooleanStrictOrNull() ?: return bad("Invalid logout option")
 
         adminUserService.changeUserPassword(
-            adminId = admin.userId,
+            admin = admin,
             adminIp = ip,
             userId = userId,
             rawPassword = password,
             logout = logout,
             userAction = UserAction.CHANGE_PASSWORD
         ).let {
+            if (it.notFound) return bad("This user was not found.")
             if (it.rejected) return bad(it.error)
             if (it.hasError) return internal(it.error)
-            if (it.notFound) return bad("This user was not found.")
             return ok("ok")
         }
     }
@@ -122,11 +149,12 @@ class AdminUserController(
         @RequestParam("password") rawPassword: String,
     ): ResponseEntity<String> {
         val principal = request.getPrincipal()!!
+        // Stored as typed, with the domain lowercased
         val email = StringUtils.normalizeEmail(rawEmail)
 
-        Validator.email(email)
+        (Validator.email(email)
             ?: Validator.username(username)
-            ?: Validator.password(rawPassword)
+            ?: Validator.password(rawPassword))
             ?.let { return bad(it, "validation") }
 
         val password = passwordEncoder.encode(rawPassword)

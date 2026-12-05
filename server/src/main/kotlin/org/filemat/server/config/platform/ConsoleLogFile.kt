@@ -10,7 +10,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
- * Copies everything printed to the console into `<data folder>\logs\filemat.log` (Q53).
+ * Copies everything printed to the console into `<data folder>\logs\filemat.log`.
  * The portable Windows app has no journald or Docker log, so this file is the only record of a crash.
  */
 object ConsoleLogFile {
@@ -25,54 +25,65 @@ object ConsoleLogFile {
     // The file gets the same bytes as the console
     private fun tee(console: PrintStream, file: OutputStream) = PrintStream(TeeOutputStream(console, file), true, console.charset())
 
-    private class TeeOutputStream(private val console: OutputStream, private val file: OutputStream) : OutputStream() {
+    /**
+     * The file is written first, and a console that fails (no console window) doesn't stop it.
+     * [RotatingLogFile] never throws, so the console still gets every write.
+     */
+    internal class TeeOutputStream(private val console: OutputStream, private val file: OutputStream) : OutputStream() {
         override fun write(b: Int) {
-            console.write(b)
             file.write(b)
+            console.write(b)
         }
 
         override fun write(b: ByteArray, off: Int, len: Int) {
-            console.write(b, off, len)
             file.write(b, off, len)
+            console.write(b, off, len)
         }
 
         override fun flush() {
-            console.flush()
             file.flush()
+            console.flush()
         }
     }
 }
 
 /**
  * Appends to `filemat.log` in [folder]. At [maxFileBytes] it becomes `filemat.1.log`, and up to [keptFiles] older files are kept.
- * A file error stops the copy, never the console.
+ * A file error stops the copy, never the console. Writes are dropped for [retryDelayMillis], then the file is opened again,
+ * so a disk full for a moment or an antivirus lock doesn't end the log until a restart.
  */
 class RotatingLogFile(
     private val folder: Path,
     private val maxFileBytes: Long = 10L * 1024 * 1024,
     private val keptFiles: Int = 9,
+    private val retryDelayMillis: Long = 30_000,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : OutputStream() {
 
     private val current = folder.resolve("filemat.log")
     private var stream: OutputStream? = null
     private var size = 0L
     private var rotateAt = maxFileBytes
-    private var failed = false
+    // While set, writes are dropped until this time
+    private var retryAt: Long? = null
 
     @Synchronized
     override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
     @Synchronized
     override fun write(b: ByteArray, off: Int, len: Int) {
-        if (failed) return
+        val failedUntil = retryAt
+        if (failedUntil != null && clock() < failedUntil) return
         try {
             val out = stream ?: open()
-            out.write(b, off, len)
-            size += len
+            if (failedUntil != null) {
+                retryAt = null
+                writeCounted(out, gapNotice)
+            }
+            writeCounted(out, b, off, len)
             if (size >= rotateAt) rotate()
         } catch (_: IOException) {
-            failed = true
-            close()
+            fail()
         }
     }
 
@@ -81,9 +92,18 @@ class RotatingLogFile(
         try {
             stream?.flush()
         } catch (_: IOException) {
-            failed = true
-            close()
+            fail()
         }
+    }
+
+    private fun writeCounted(out: OutputStream, b: ByteArray, off: Int = 0, len: Int = b.size) {
+        out.write(b, off, len)
+        size += len
+    }
+
+    private fun fail() {
+        retryAt = clock() + retryDelayMillis
+        close()
     }
 
     @Synchronized
@@ -113,5 +133,9 @@ class RotatingLogFile(
             // Another program has a log open without sharing delete. Keep appending and try again later.
             rotateAt = size + maxFileBytes
         }
+    }
+
+    private companion object {
+        val gapNotice = ("[log] Some output is missing here: the log file could not be written for a while." + System.lineSeparator()).toByteArray()
     }
 }

@@ -15,6 +15,7 @@ import org.filemat.server.module.file.service.EntityService
 import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.log.service.LogService
 import org.filemat.server.module.permission.model.EntityPermission
+import org.filemat.server.module.permission.model.EntityPermissionDto
 import org.filemat.server.module.permission.model.EntityPermissionMeta
 import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.permission.model.PermissionType
@@ -225,6 +226,31 @@ class EntityPermissionServiceTest {
         }
 
         @Test
+        fun `a file the system won't let Filemat index says so instead of an empty not found`(@TempDir dir: Path) {
+            val file = FilePath.of(Files.writeString(dir.resolve("locked.txt"), "x").toString())
+            every { entityService.getByPath(any(), any()) } returns Result.notFound()
+            every { fileService.ensureEntityIndexed(file, any(), any(), any()) } returns Result.notFound()
+
+            val result = service.createPermission(manager, file, targetUserId, PermissionType.USER, listOf(FilePermission.READ), existingCanonicalPath = file)
+
+            assertRejected(result)
+            // The web adds the Windows hint (icacls, Controlled folder access) to a message that ends like this
+            assertTrue(result.error.endsWith("Missing permission to read file."), result.error)
+            verify(exactly = 0) { permissionRepository.insert(any(), any(), any(), any(), any(), any(), any()) }
+        }
+
+        @Test
+        fun `a file that is gone is still not found`(@TempDir dir: Path) {
+            val gone = FilePath.of(dir.resolve("gone.txt").toString())
+            every { entityService.getByPath(any(), any()) } returns Result.notFound()
+            every { fileService.ensureEntityIndexed(gone, any(), any(), any()) } returns Result.notFound()
+
+            val result = service.createPermission(manager, gone, targetUserId, PermissionType.USER, listOf(FilePermission.READ), existingCanonicalPath = gone)
+
+            assertTrue(result.notFound)
+        }
+
+        @Test
         fun `request without a user is rejected unless permissions are ignored with an explicit user`() {
             assertRejected(service.createPermission(null, path, targetUserId, PermissionType.USER, listOf(FilePermission.READ), existingCanonicalPath = path))
             assertRejected(service.createPermission(null, path, targetUserId, PermissionType.USER, listOf(FilePermission.READ), ignorePermissions = true, existingCanonicalPath = path))
@@ -314,6 +340,20 @@ class EntityPermissionServiceTest {
         }
 
         @Test
+        fun `a file found again gets its stored permissions back`() {
+            val stored = grant(FilePermission.READ)
+            service.memory_removeEntity(path.pathKey, entity.entityId)
+            val foundAt = FilePath.of("/data/moved/report.txt")
+            every { permissionRepository.getByEntityId(entity.entityId) } returns listOf(
+                EntityPermissionDto(stored.permissionId, stored.permissionType, stored.entityId, stored.userId, null, "[0]", stored.createdDate)
+            )
+
+            service.memory_loadEntity(foundAt.pathKey, entity.entityId)
+
+            assertEquals(setOf(FilePermission.READ), service.getEffectivePermissions(foundAt, targetUserId, emptyList()))
+        }
+
+        @Test
         fun `removing a user drops their permissions everywhere`() {
             grant(FilePermission.READ)
 
@@ -332,12 +372,19 @@ class EntityPermissionServiceTest {
 
         private fun metaOf(entity: FilesystemEntity?): EntityPermissionMeta {
             val file = FilePath.of(PathPolicy.toApiString(Files.writeString(dir.toRealPath().resolve("a.txt"), "a")))
-            every { fileService.hasPermissionToAccessFile(any(), any()) } returns Result.ok()
             every { entityService.getByPath(any(), any()) } returns if (entity == null) Result.notFound() else Result.ok(entity)
 
             val result = service.getEntityPermissions(manager, file)
             assertSuccess(result)
             return result.value
+        }
+
+        @Test
+        fun `the permissions of a blocked path are not listed`() {
+            val file = FilePath.of(PathPolicy.toApiString(Files.writeString(dir.toRealPath().resolve("a.txt"), "a")))
+            every { fileService.isAllowedToAccessFile(any(), file, any()) } returns Result.reject("This file is blocked.")
+
+            assertRejected(service.getEntityPermissions(manager, file))
         }
 
         @Test

@@ -151,8 +151,9 @@ class FileSecurityService(private val fileVisibilityService: FileVisibilityServi
             if (it.isNotSuccessful) return it.cast()
         }
 
-        val editable = isPathEditable(canonicalPath)
-        if (editable != null) return Result.reject(editable)
+        isPathMovable(canonicalPath).let {
+            if (it.isNotSuccessful) return it.cast()
+        }
 
         if (!ignorePerms) {
             // Check delete permissions
@@ -175,8 +176,9 @@ class FileSecurityService(private val fileVisibilityService: FileVisibilityServi
             if (it.isNotSuccessful) return it.cast()
         }
 
-        val editable = isPathEditable(canonicalPath)
-        if (editable != null) return Result.reject(editable)
+        isPathMovable(canonicalPath, "renamed").let {
+            if (it.isNotSuccessful) return it.cast()
+        }
 
         if (!ignorePerms) {
             // Check delete permissions
@@ -231,19 +233,26 @@ class FileSecurityService(private val fileVisibilityService: FileVisibilityServi
         return null
     }
 
-    fun isPathDeletable(canonicalPath: FilePath): Result<Unit> {
+    fun isPathDeletable(canonicalPath: FilePath): Result<Unit> = isPathRemovable(canonicalPath, "deleted")
+
+    /**
+     * A move or rename takes the file away from its path, so system folders are refused like a delete.
+     */
+    fun isPathMovable(canonicalPath: FilePath, verb: String = "moved"): Result<Unit> = isPathRemovable(canonicalPath, verb)
+
+    private fun isPathRemovable(canonicalPath: FilePath, verb: String): Result<Unit> {
         val editable = isPathEditable(canonicalPath)
         if (editable != null) return Result.reject(editable)
 
         // `/` and Windows drive roots
-        if (PathPolicy.isRoot(canonicalPath.path)) return Result.reject("This system folder cannot be deleted.")
+        if (PathPolicy.isRoot(canonicalPath.path)) return Result.reject("This system folder cannot be $verb.")
 
         // Is path a system folder
         val isProtected = Props.nonDeletableFolders.isProtected(canonicalPath.pathString, true)
         // Was path made deletable
         val isForcedDeletable = state.app.forceDeletableFolders.any { it.equals(canonicalPath.pathString, ignoreCase = Platform.isWindows) }
 
-        if (isProtected && !isForcedDeletable) return Result.reject("This system folder cannot be deleted.")
+        if (isProtected && !isForcedDeletable) return Result.reject("This system folder cannot be $verb.")
         return Result.ok()
     }
 

@@ -1,8 +1,18 @@
 package org.filemat.server.module.file.service.filesystem
 
+import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.WinNT
 import io.mockk.mockk
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.LinkOption
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.EnumSet
+import org.filemat.server.config.platform.WindowsNative
 import kotlin.io.path.listDirectoryEntries
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.file.model.FilePath
@@ -208,5 +218,68 @@ class FilesystemServiceTest {
 
         assertEquals("new", Files.readString(destination))
         assertFalse(isHidden(destination))
+    }
+
+    // Overwrite by upload keeps what the file had, like an edit does
+
+    @Test
+    fun `atomic replace works for a long file name`() {
+        val destination = Files.writeString(tempDir.resolve("a".repeat(196) + ".txt"), "old")
+        val source = Files.writeString(tempDir.resolve("source.tmp"), "new")
+
+        assertSuccess(replace(source, destination))
+
+        assertEquals("new", Files.readString(destination))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `atomic replace keeps an explicit permission set in Explorer`() {
+        val destination = Files.writeString(tempDir.resolve("destination.txt"), "old")
+        val source = Files.writeString(tempDir.resolve("source.tmp"), "new")
+        val usersName = WindowsNative.accountNameOfSid("S-1-5-32-545") ?: error("BUILTIN\\Users not found")
+        val view = Files.getFileAttributeView(destination, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        val explicit = AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(tempDir.fileSystem.userPrincipalLookupService.lookupPrincipalByName(usersName))
+            .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA, AclEntryPermission.READ_ATTRIBUTES))
+            .build()
+        view.acl = listOf(explicit) + view.acl
+
+        assertSuccess(replace(source, destination))
+
+        val acl = Files.getFileAttributeView(destination, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS).acl
+        assertTrue(explicit in acl, acl.toString())
+        // Only that entry is the file's own: the folder's entries are still inherited, not copied as its own
+        val ownEntries = Advapi32Util.getFileSecurity(destination.toString(), false).count { (it.AceFlags.toInt() and WinNT.INHERITED_ACE.toInt()) == 0 }
+        assertEquals(1, ownEntries)
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `atomic replace keeps a file that doesn't inherit its folder's permissions that way`() {
+        val destination = Files.writeString(tempDir.resolve("private.txt"), "old")
+        val source = Files.writeString(tempDir.resolve("source.tmp"), "new")
+        // Only the current user, SYSTEM and Administrators, and nothing from the folder
+        WindowsNative.setOwnerOnlyDacl(destination, isFolder = false) ?: error("Could not set the ACL")
+        val before = Files.getFileAttributeView(destination, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS).acl
+
+        assertSuccess(replace(source, destination))
+
+        val after = Files.getFileAttributeView(destination, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS).acl
+        assertEquals(before.toSet(), after.toSet())
+        assertEquals("new", Files.readString(destination))
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `atomic replace keeps the file's mode`() {
+        val destination = Files.writeString(tempDir.resolve("destination.txt"), "old")
+        val source = Files.writeString(tempDir.resolve("source.tmp"), "new")
+        Files.setPosixFilePermissions(destination, PosixFilePermissions.fromString("rw-------"))
+
+        assertSuccess(replace(source, destination))
+
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(destination)))
     }
 }
