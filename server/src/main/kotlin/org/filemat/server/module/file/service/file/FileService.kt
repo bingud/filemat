@@ -246,12 +246,15 @@ class FileService(
             val entity = existingEntity ?: entityService.getByShareToken(shareToken = shareToken).onFailure { return it.cast() }.value
             val sharePathStr = entity.path ?: return Result.notFound()
             val shareRoot = resolvePath(FilePath.of(sharePathStr), state.app.followSymlinks).onFailure { return it.cast() }.value
-            return resolveSharedFilePath(
+            val resolved = resolveSharedFilePath(
                 relativePath = path,
                 shareRoot = shareRoot,
                 followSymlinks = state.app.followSymlinks,
                 followOutboundSymlinks = FileShare.followSymlinks,
-            )
+            ).onFailure { return it }.value
+            // A blocked path (hidden, sensitive, the data folder) answers like a missing one, so a link tells nothing about it
+            if (fileSecurityService.isPathAllowed(resolved).isNotSuccessful) return Result.notFound()
+            return Result.ok(resolved)
         }
 
         return resolvePath(path, state.app.followSymlinks)

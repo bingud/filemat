@@ -604,7 +604,8 @@ fun parseRangeHeaderToLongRange(
         // bytes=-suffixLength
         start == null && end != null -> {
             if (end == 0L) return null
-            val suffixLen = end
+            // The length as asked for: `end` was cut to the last byte, which would leave out the first one
+            val suffixLen = endPart.toLong()
             val actualStart = if (suffixLen >= length) 0 else length - suffixLen
             actualStart..(length - 1)
         }

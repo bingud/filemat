@@ -149,17 +149,24 @@ class FilesystemMoveService(
             )
         }
 
+        // Every file that stayed was refused by Filemat's checks (rights, system folders): the request is refused, not failed
+        val refusal = checks.firstRefusal
+        if (failedCount > 0 && failedCount == checks.refusedCount && refusal != null && refusal.rejected) {
+            return@tryWithLock if (!isFolder) refusal else Result.reject("${failedSummary(isRename, failedCount)} ${refusal.error}")
+        }
+
         return@tryWithLock if (failedCount == 0) {
             Result.ok()
         } else {
-            val summary = if (isRename == true) {
-                if (failedCount == 1) "Failed to rename file." else "Failed to rename $failedCount ${plural("file", failedCount)}."
-            } else {
-                "Failed to move $failedCount ${plural("file", failedCount)}."
-            }
-            failures.toResult(summary, isSingleFile = !isFolder)
+            failures.toResult(failedSummary(isRename, failedCount), isSingleFile = !isFolder)
         }
     }.onFailure { Result.reject("Could not move. The file is currently being modified.") }
+
+    private fun failedSummary(isRename: Boolean?, failedCount: Int) = if (isRename == true) {
+        if (failedCount == 1) "Failed to rename file." else "Failed to rename $failedCount ${plural("file", failedCount)}."
+    } else {
+        "Failed to move $failedCount ${plural("file", failedCount)}."
+    }
 
     private fun moveRecursiveSafe(
         sourceRoot: Path,
@@ -212,6 +219,7 @@ class FilesystemMoveService(
         // Links are never followed, so everything below a checked working file is inside its folder too.
         val allowed = isFilematFile || checks.isAllowed(currentSource)
         if (!allowed) {
+            checks.countRefusal()
             // Children with their own MOVE grant may already be in it
             if (isDirectory) keepPartialDestination(currentSource, currentDest)
             return failedCount + 1
@@ -379,7 +387,10 @@ class FilesystemMoveService(
      * `Files.move` does nothing when source and target are the same file, but an atomic move renames it.
      */
     private fun renameCaseOnly(source: FilePath, destination: FilePath, user: Principal, ignorePermissions: Boolean?): Result<Unit> {
-        if (!canMoveAll(source.path, MoveChecks(user, ignorePermissions, isRename = true))) return Result.error("Failed to rename file.")
+        val checks = MoveChecks(user, ignorePermissions, isRename = true)
+        if (!canMoveAll(source.path, checks)) {
+            return checks.firstRefusal?.takeIf { it.rejected } ?: Result.error("Failed to rename file.")
+        }
 
         try {
             FileErrors.retryWhenInUse { Files.move(source.path, destination.path, StandardCopyOption.ATOMIC_MOVE) }
@@ -426,6 +437,18 @@ class FilesystemMoveService(
     private inner class MoveChecks(private val user: Principal, private val ignorePermissions: Boolean?, private val isRename: Boolean) {
         private val answers = HashMap<Path, Boolean>()
 
+        /** Why the first file that may not move was refused, so the answer can say it */
+        var firstRefusal: Result<Unit>? = null
+            private set
+
+        /** Files the move left in place because a check refused them */
+        var refusedCount = 0
+            private set
+
+        fun countRefusal() {
+            refusedCount++
+        }
+
         fun isAllowed(path: Path): Boolean = answers.getOrPut(path) {
             val filePath = FilePath.ofAlreadyNormalized(path)
             val result = if (isRename) {
@@ -433,6 +456,7 @@ class FilesystemMoveService(
             } else {
                 fileService.isAllowedToMoveFile(user = user, canonicalPath = filePath, ignorePermissions = ignorePermissions)
             }
+            if (result.isNotSuccessful && firstRefusal == null) firstRefusal = result
             result.isSuccessful
         }
     }

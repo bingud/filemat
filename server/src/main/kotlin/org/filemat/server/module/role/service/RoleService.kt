@@ -235,7 +235,8 @@ class RoleService(
                     roleId = Props.Roles.userRoleId,
                     name = "user",
                     createdDate = now,
-                    permissions = emptyList()
+                    // What V7 gives the user role of an upgraded install
+                    permissions = listOf(SystemPermission.CHANGE_OWN_HOME_FOLDER)
                 )
             )
         }

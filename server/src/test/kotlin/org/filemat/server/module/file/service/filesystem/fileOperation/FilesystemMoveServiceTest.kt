@@ -597,7 +597,9 @@ class FilesystemMoveServiceTest {
         val result = move(source, dest)
 
         assertNotSuccessful(result)
-        assertEquals("Failed to move 2 files.", result.errorOrNull)
+        // Refused by the rights check, so the request is refused with its reason
+        assertTrue(result.rejected, result.toString())
+        assertEquals("Failed to move 2 files. You do not have permission to move this file.", result.errorOrNull)
         assertEquals(mapOf("sub/b.txt" to "b.txt"), filesIn(dest))
         assertEquals(mapOf("a.txt" to "a.txt", "sub/c.txt" to "c.txt"), filesIn(source))
         assertTrue(Files.exists(a) && Files.exists(c))

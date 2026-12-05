@@ -114,6 +114,8 @@ Windows:
 
 Roles grant system permissions to users. Users can also get per-file permissions on individual files.
 
+Two roles are built in: `admin`, with every permission, and `user`, which every new user gets, with `CHANGE_OWN_HOME_FOLDER`.
+
 ### System permissions
 
 | Permission | Level | What it allows |

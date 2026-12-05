@@ -277,8 +277,24 @@ class FileShareServiceTest {
 
             val named = FileShareService.newShareId(" photos ").value
             assertTrue(Regex("photos-[A-Za-z0-9]{22}").matches(named), named)
-            assertTrue(FileShareService.newShareId("my photos").value.startsWith("my%20photos-"))
             assertTrue(FileShareService.newShareId("photos").value != FileShareService.newShareId("photos").value)
+        }
+
+        @Test
+        fun `a name of URL-safe characters is kept as typed, so the link decodes to the ID`() {
+            val name = "Az09-_.~"
+            val id = FileShareService.newShareId(name).value
+
+            assertTrue(id.startsWith("$name-"), id)
+            // What the share page gets from the link `/share/<id>`
+            assertEquals(id, java.net.URI("http://filemat.local/share/$id").path.removePrefix("/share/"))
+        }
+
+        @Test
+        fun `a name with a character a URL would encode is refused`() {
+            listOf("my photos", "a/b", "a%7Eb", "a?b", "a#b", "a&b", "a+b", "ä", "a\\b", "😀").forEach { name ->
+                assertRejected(FileShareService.newShareId(name))
+            }
         }
 
         @Test
