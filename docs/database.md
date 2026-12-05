@@ -3,13 +3,13 @@
 
 Spring Data adapter for SQLite: `org.komamitsu:spring-data-sqlite`
 
-Data file: `filemat-server.db` in the data folder. The data folder is `FM_DATA_DIR`, or by default `/var/lib/filemat` on Linux and `%LOCALAPPDATA%\Filemat` on Windows.
+Data file: `filemat-server.db` in the data folder. It runs in WAL mode with a 5 s busy timeout (`Props.databaseUrl`), so while Filemat runs SQLite keeps `filemat-server.db-wal` and `filemat-server.db-shm` next to it. They are part of the database: a copy of the `.db` file alone, made while Filemat runs, misses the newest changes. `VACUUM INTO` makes a complete copy. The data folder is `FM_DATA_DIR`, or by default `/var/lib/filemat` on Linux and `%LOCALAPPDATA%\Filemat` on Windows.
 
 
 ## Schema
 
-The base schema (version 1) is defined in [the Spring resources folder](</server/src/main/resources/sqlite-schema.sql>).
-Every later change is a Flyway migration (see [Migrations](#migrations)). The tables below show the schema after all migrations.
+The newest schema is [`sqlite-schema.sql`](</server/src/main/resources/sqlite-schema.sql>) in the Spring resources folder. A new database is made from it.
+An existing database gets each change through a Flyway migration (see [Migrations](#migrations)). The tables below show the schema after all migrations.
 
 
 > PK: Primary Key  
@@ -78,13 +78,13 @@ log_id | integer | PK |
 level | integer | |  
 type | integer | |  
 action | integer | |  
-created_date | integer | |  
+created_date | integer | | indexed (V9), the log page sorts by it
 description | text | |  
 message | text | |  
-initiator_user_id | text | FK, NULLABLE |  
+initiator_user_id | text | NULLABLE | no foreign key since V9: a deleted user's rows stay as they are, with their ID
 initiator_ip | text | NULLABLE |  
 target_id | text | NULLABLE |  
-metadata | text | NULLABLE | JSON object
+metadata | text | NULLABLE | JSON object; each value at most 256 characters (what a request sent, such as a typed username or User-Agent)
 
 #### `settings` table
 Column | type | attributes | detail
@@ -128,8 +128,13 @@ created_date | integer | |
 
 ## Migrations
 
-At startup the server runs `sqlite-schema.sql` (all `CREATE ... IF NOT EXISTS`), then Flyway (`DatabaseSetup.runFlywayMigrations`, `baselineOnMigrate`).
-A new database is baselined at version 1 and then runs every migration, so the base schema file is never changed. Schema changes always go in a new migration.
+At startup `DatabaseSetup.initialize_setUpSchema` runs, then Flyway (`DatabaseSetup.runFlywayMigrations`):
+- **A new database** (no tables yet): Flyway marks it as being at the newest migration version (a baseline), then `sqlite-schema.sql` creates the tables in one transaction. No migration runs on it.
+- **An existing database below V9** (every release up to 1.63.0-beta) first runs `sqlite-schema-legacy.sql` (all `CREATE ... IF NOT EXISTS`), the schema file as those versions ran it on each start. Those versions relied on it to create tables added later (`saved_files` has no migration). The file is frozen: never change it. Then the pending migrations run.
+- **An existing database at V9 or newer** runs only the pending migrations.
+- A database with tables but no Flyway history (from before Flyway) is baselined at version 1 (`baselineOnMigrate`), so every migration runs.
+
+**Every schema change goes in a new migration and in `sqlite-schema.sql`.** `MigrationChainTest` compares a new database with older ones after their migrations (tables, columns, `STRICT`, foreign keys, indexes): the schema when Flyway came in (`src/test/resources/schema/sqlite-schema-fa7bad1.sql`), the legacy file, and a database from before Flyway. A migration missing from `sqlite-schema.sql` fails it.
 Before pending migrations run on an existing database, the server copies it to `filemat-server.db.v<current version>-<date>.bak` next to it (`VACUUM INTO`), as private as the database. Only the three newest backups are kept.
 
 Migrations are Kotlin classes in [`server/src/main/kotlin/db/migration`](</server/src/main/kotlin/db/migration>), named `V<number>__<description>`.
@@ -144,13 +149,15 @@ V5 | drops `files.follow_symlinks` if it exists
 V6 | `users.home_folder_path`
 V7 | adds the "change own home folder" permission to the default user and admin roles
 V8 | rebuilds `saved_files` and `files` with the foreign keys used when a user is deleted (`files.owner_user_id` is set to null)
-V9 | `files.path_key` and `files.file_key`, each with a unique index. Drops `files.inode` and its index. `path_key`: Linux copies `path`; Windows computes the keys from the folders' case-sensitivity flags. `file_key` is filled for every entity whose file exists
+V9 | `files.path_key` and `files.file_key`, each with a unique index. Drops `files.inode` and its index. `path_key`: Linux copies `path`; Windows computes the keys from the folders' case-sensitivity flags. `file_key` is filled for every entity whose file exists. Rebuilds `log` without the foreign key on `initiator_user_id` (it had `ON DELETE CASCADE`, so deleting a user deleted their audit trail), and indexes `log.created_date`. Lowercases the domain of `users.email`, leaving an address that would then equal another account's as it was
 
 Rules for a new migration:
-- Use the next free number on `main`.
+- Until the next release, a change goes into the migration that is already new since the last release (V9 since 1.63.0-beta), not into another one. Its class name stays: Flyway refuses to start when a migration it already ran on a database changes its description. Databases made by unreleased builds at that version don't get the added part: start them fresh.
+- After a release, use the next free number on `main`.
+- Copy the change into `sqlite-schema.sql`, so a new database gets it without the migration.
 - Make it safe to run on a database that already has the change (check `PRAGMA table_info` before `ADD COLUMN`, use `IF NOT EXISTS`), like V2, V5 and V9.
 - It must run on Linux and Windows. Code that reads the filesystem must not fail on paths that don't exist there.
-- SQLite can't change a primary key or foreign key in place. Rebuild the table (create `<table>_new`, copy, drop, rename), and turn off `canExecuteInTransaction` and `PRAGMA foreign_keys` around it, like V8.
+- SQLite can't change a primary key or foreign key in place. Rebuild the table (create `<table>_new`, copy, drop, rename), and turn off `canExecuteInTransaction` and `PRAGMA foreign_keys` around it, like V8, when other tables reference it. A table nothing references (`log` in V9) can be rebuilt in Flyway's transaction.
 - Update the tables above.
 
 ### Path keys on Windows
