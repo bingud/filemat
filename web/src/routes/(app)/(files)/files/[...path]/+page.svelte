@@ -32,6 +32,7 @@
     import { sharedFilesPageState } from "../../shared-files/state.svelte";
     import { hasAnyPermission } from "$lib/code/module/permissions";
     import SharedFileScopeSwitchPopover from "./_elements/button/SharedFileScopeSwitchPopover.svelte";
+    import MissingSharesButton from "./_elements/button/MissingSharesButton.svelte";
     import FileSearchButton from "./_elements/button/FileSearchButton.svelte";
     import ShareLogoutButton from "./_elements/button/ShareLogoutButton.svelte";
     import CloseIcon from "$lib/component/icons/CloseIcon.svelte";
@@ -371,6 +372,9 @@
 
                         <!-- Right buttons -->
                         <div class="h-full flex items-center gap-2">
+                            {#if filesState.meta.type === "allShared"}
+                                <MissingSharesButton></MissingSharesButton>
+                            {/if}
                             {#if filesState.meta.type === "allShared" && hasAnyPermission(["MANAGE_ALL_FILE_SHARES"])}
                                 <SharedFileScopeSwitchPopover></SharedFileScopeSwitchPopover>
                             {/if}

@@ -82,8 +82,7 @@
     }
 
     async function createShare() {
-        if (!linkInput) return
-
+        // The server adds a random part to the name, so the link can't be guessed
         const body = formData({
             path: path,
             sharePath: linkInput,
@@ -242,8 +241,9 @@
                 {:else}
                     <form class="flex flex-col w-full bg-bg rounded-lg gap-4 shrink-0 p-4">
                         <div class="flex flex-col gap-1">
-                            <label for="id-input">Public file link</label>
-                            <input use:useReplaceChars={replaceUrlChar} bind:value={linkInput} id="id-input" class="basic-input">
+                            <label for="id-input">Link name (optional)</label>
+                            <input use:useReplaceChars={replaceUrlChar} bind:value={linkInput} id="id-input" class="basic-input" maxlength="64">
+                            <p class="text-sm opacity-70">A random part is added to the link, so nobody can guess it.</p>
                         </div>
 
                         <!-- Expiration -->

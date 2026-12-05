@@ -5,7 +5,7 @@ import { appState } from "../stateObjects/appState.svelte"
 import type { FileSortingMode, SortingDirection } from "../types/fileTypes"
 import { withAccessDeniedHint } from "./accessDenied"
 import { credentialsForUrl, isCrossOriginUrl } from "./contentUrl"
-import { childPath, filenameOf, isChildOf as isPathChildOf } from "./path"
+import { filenameOf } from "./path"
 
 type ObjectKey = string | number | symbol
 
@@ -28,12 +28,12 @@ export function isSymlink(meta: FileMetadata): boolean {
 
 export function isFile(meta: FileMetadata | null | undefined): boolean {
     if (!meta) return false
-    return meta.fileType === "FILE" || (meta.fileType === "FILE_LINK" && appState.followSymlinks === true) || (meta.fileType === "ANY_LINK" && appState.followSymlinks === false)
+    return meta.fileType === "FILE" || (meta.fileType === "FILE_LINK" && appState.followSymlinks === true)
 }
 
 export function addComputedValuesToFileMeta(meta: FileMetadata): FileMetadata {
     if (!meta) return meta
-    if (!meta.filename) meta.filename = filenameFromPath(meta.path)
+    if (!meta.filename) meta.filename = filenameOf(meta.path)
     if (meta.isSymlink == null) meta.isSymlink = isSymlink(meta)
     return meta
 }
@@ -132,13 +132,6 @@ export async function safeFetch(
         console.log(e)
         return { failed: true, exception: e } as any as SafeFetchResult
     }
-}
-
-/**
- * Appends a filename to a directory path
- */
-export function appendFilename(path: string, filename: string): string {
-    return childPath(path, filename)
 }
 
 /**
@@ -348,13 +341,6 @@ export function letterS(count: number): "s" | "" {
 }
 
 /**
- * Resolve a path from a parent and filename
- */
-export function resolvePath(inputFolder: string, inputFilename: string): string {
-    return childPath(inputFolder, inputFilename)
-}
-
-/**
  * Returns current unix timestamp
  */
 export function unixNow(): number { 
@@ -412,21 +398,6 @@ export function includesAny<T>(list: T[], items: T[]): boolean {
 }
 
 /**
- * Returns filename from a file path
- */
-export function filenameFromPath(path: string): string {
-    return filenameOf(path)
-}
-
-/**
- * Checks if a file path is a descendant of a given parent directory
- */
-export function isChildOf(path: string, parent: string): boolean {
-    return isPathChildOf(path, parent)
-}
-
-
-/**
  * Returns the parent directory from a file or folder path. Also works on relative paths.
  * Top-level paths return an empty string. Use `parentPath` from `path.ts` for server paths.
  */
@@ -468,7 +439,10 @@ export function formatBytesRounded(bytes: number): string {
 }
 
 export function getFileExtension(name: string): string {
-    return name.substring(name.lastIndexOf(".") + 1)
+    const dot = name.lastIndexOf(".")
+    // A name without a dot has no extension: a file named `pdf` is not a PDF
+    if (dot === -1) return ``
+    return name.substring(dot + 1)
 }
 
 export function forEachReversed<T>(array: T[], callback: (value: T, index: number) => any) {
@@ -853,8 +827,9 @@ export function sortFileMetadata(fileList: FullFileMetadata[], mode: FileSorting
     let files
     let folders
     
+    // Sockets, FIFOs and devices (`OTHER`) are left out in both modes
     if (mixFilesAndFolders) {
-        files = fileList
+        files = fileList.filter((v) => v.fileType !== "OTHER")
     } else {
         files = fileList.filter((v) => v.fileType === "FILE" || v.fileType === "FILE_LINK")
         folders = fileList.filter((v) => v.fileType === "FOLDER" || v.fileType === "FOLDER_LINK")
@@ -920,22 +895,6 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 
 export function encodeUrlFilePath(str: string): string {
     return str.split('/').map(encodeURIComponent).join('/')
-}
-
-/**
- * Encodes one file path segment for a page URL. `:` stays readable (`/files/C:/Users`).
- */
-export function encodeUrlPathSegment(segment: string): string {
-    return encodeURIComponent(segment).replace(/%3A/g, `:`)
-}
-
-/**
- * Returns the page URL of a file path, with every segment encoded (`/files/a%23b/c`)
- */
-export function filePageUrl(path: string, pagePath: string = `/files`): string {
-    const segments = path.split(`/`).filter(v => v !== ``)
-    if (segments.length === 0) return pagePath
-    return `${pagePath}/${segments.map(encodeUrlPathSegment).join(`/`)}`
 }
 
 export function calculateFilesSize(list: FileMetadata[]): number {

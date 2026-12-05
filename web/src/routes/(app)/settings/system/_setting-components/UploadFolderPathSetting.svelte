@@ -4,6 +4,7 @@
     import { formData, handleErr, safeFetch } from "$lib/code/util/codeUtil.svelte";
     import { displayPath } from "$lib/code/util/path"
     import Loader from "$lib/component/Loader.svelte";
+    import { toast } from "@jill64/svelte-toast"
 
     let isSaving = $state(false)
     let pathInput = $state(``)
@@ -62,10 +63,13 @@
                 return
             }
 
-            adminSystemState.uploadFolderPath = response.content
+            const result = json as { path: string, warning?: string }
+            adminSystemState.uploadFolderPath = result.path
             // The server may answer with the path already saved (typed in another case, or with a trailing separator),
             // and then `savedPath` doesn't change and the effect above doesn't reset the input
-            pathInput = displayPath(response.content)
+            pathInput = displayPath(result.path)
+            // The folder was changed, but the uploads in progress couldn't move along
+            if (result.warning) toast.plain(`Upload folder was changed. ${result.warning}`, { duration: 10_000 })
         } finally {
             isSaving = false
         }
