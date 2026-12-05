@@ -29,6 +29,8 @@
         // The folder list shrinks under the results, which would lose the current scroll position
         const container = filesState.scroll.container
         filesState.scroll.preSearch = container ? { path, top: container.scrollTop } : null
+        // A folder selection left behind would still be acted on after the search
+        filesState.selectedEntries.reset()
         filesState.search.text = input
         filesState.search.entries = []
         filesState.search.isLoading = true

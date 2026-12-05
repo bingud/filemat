@@ -2,7 +2,8 @@ import { page } from "$app/state"
 import { untrack } from "svelte"
 import type { Role } from "../auth/types"
 import type { ulid, ValuesOf } from "../types/types"
-import { entriesOf, filePageUrl } from "../util/codeUtil.svelte"
+import { entriesOf } from "../util/codeUtil.svelte"
+import { filePageUrl } from "../util/path"
 import { auth } from "./authState.svelte"
 
 export const filePagePaths = {
@@ -178,11 +179,16 @@ class TitleState {
         return `${title} — Filemat`
     })
 
-    register(segment: string) {
-        untrack(() => {
+    /**
+     * Adds a title segment. Returns the cleanup that removes it, so `$effect(() => appState.title.register(...))` removes it again.
+     */
+    register(segment: string): () => void {
+        return untrack(() => {
             this.segments.push(segment)
             return () => {
-                this.segments = this.segments.filter((s) => s !== segment)
+                // Only this registration's segment: another page may have registered the same text
+                const index = this.segments.lastIndexOf(segment)
+                if (index !== -1) this.segments = this.segments.filter((_, i) => i !== index)
             }
         })
     }

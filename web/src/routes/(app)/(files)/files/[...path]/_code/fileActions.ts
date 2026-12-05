@@ -2,12 +2,13 @@ import { filePermissionMeta } from "$lib/code/data/permissions";
 import { moveMultipleFiles, moveFile, deleteFiles, deleteWarning, downloadFilesAsZip, downloadFiles, downloadFilesAsFolder, supportsDirectoryPicker } from "$lib/code/module/files/files"
 import { filesState } from "$lib/code/stateObjects/filesState.svelte";
 import { confirmDialogState, downloadChooserState, folderSelectorState } from "$lib/code/stateObjects/subState/utilStates.svelte";
-import { arrayRemove, filenameFromPath, formData, handleErr, handleException, isChildOf, isFolder, keysOf, parseJson, resolvePath, safeFetch, unixNowMillis, valuesOf } from "$lib/code/util/codeUtil.svelte"
+import { arrayRemove, formData, handleErr, handleException, isFolder, keysOf, parseJson, safeFetch, unixNowMillis, valuesOf } from "$lib/code/util/codeUtil.svelte"
 import { toast } from "@jill64/svelte-toast";
 import { textFileViewerState } from "./textFileViewerState.svelte";
 import { getContentUrl } from "$lib/code/util/stateUtils";
 import { Validator } from "$lib/code/util/validation"
-import { childPath, isDirectChildOf } from "$lib/code/util/path"
+import { childPath, isDirectChildOf, filenameOf, isChildOf } from "$lib/code/util/path"
+import type { FullFileMetadata } from "$lib/code/auth/types"
 
 
 export async function option_moveSelectedFiles() {
@@ -26,25 +27,45 @@ export async function option_moveSelectedFiles() {
         const selected = filesState.selectedEntries.singlePath
         if (!selected || !filesState.data.entries) return
 
-        const filename = filenameFromPath(selected)
-        moveFile(selected, resolvePath(newParentPath, filename))
+        const filename = filenameOf(selected)
+        moveFile(selected, childPath(newParentPath, filename))
     }
 }
 
 
+/**
+ * The selected entries: the selected search results while searching, else the selection in the folder.
+ * Search results are looked up in the results, since most of them are not in the open folder.
+ */
+function selectedMetaList(): FullFileMetadata[] {
+    const selected = filesState.selectedEntries
+    if (!filesState.isSearchOpen) return selected.metaList
+
+    const results = new Map((filesState.search.entries ?? []).map((entry) => [entry.path, entry]))
+    return selected.searchList.map((path) => results.get(path)).filter((entry) => !!entry)
+}
+
+/** Names the files to delete, so the dialog says what goes: `"a.txt"`, or `3 files: a.txt, b.txt, c.txt` and at most 5 names */
+export function deletedNames(list: { path: string, filename?: string | null }[]): string {
+    const names = list.map((entry) => `"${entry.filename || filenameOf(entry.path)}"`)
+    if (names.length === 1) return names[0]
+    const shown = names.slice(0, 5).join(`, `)
+    const more = names.length > 5 ? ` and ${names.length - 5} more` : ``
+    return `${names.length} files: ${shown}${more}`
+}
+
 export function option_deleteSelectedFiles() {
-    const selected = filesState.selectedEntries.list;
-    if (!selected.length) return;
+    const list = selectedMetaList()
+    if (!list.length) return;
 
     confirmDialogState.show({
         title: "Delete File",
-        message: `Are you sure you want to delete ${filesState.selectedEntries.count} selected file${filesState.selectedEntries.count > 1 ? 's' : ''}? ${deleteWarning()}`,
+        message: `Are you sure you want to delete ${deletedNames(list)}? ${deleteWarning()}`,
         confirmText: "Delete",
         cancelText: "Cancel"
     })?.then((confirmed: boolean) => {
         if (!confirmed) return;
 
-        const list = filesState.selectedEntries.metaList
         deleteFiles(list)
     })
 }

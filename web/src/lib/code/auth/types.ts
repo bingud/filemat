@@ -35,12 +35,24 @@ export type FileShare = {
     fileId: string,
 }
 
+/**
+ * A share whose file is gone, deleted or moved outside Filemat. `path` is where the file was, or null.
+ */
+export type MissingFileShare = {
+    shareId: string,
+    fileId: string,
+    userId: string,
+    path: string | null,
+    createdDate: number,
+    maxAge: number,
+    isPassword: boolean,
+}
+
 export type FileType =
     | "FILE" 
     | "FOLDER" 
     | "FILE_LINK" 
     | "FOLDER_LINK" 
-    | "ANY_LINK" 
     | "OTHER"
 
 export type Principal = {
