@@ -19,8 +19,11 @@ Input multiple values by putting a colon in between (`/one:/two`). On Windows, u
 | `FM_CONTENT_BASE_URL` | Absolute prefix for file content, uploads, and thumbnails | (empty) | `https://203.0.113.10:8080` |
 | `FM_CONTENT_BASE_URL_FOR_UNAUTHENTICATED` | Also send the content base URL to unauthenticated users | `false` | `true` |
 | `FM_PRINT_LOGS` | Whether to print logs to console | `true` | `false` |
+| `FM_TRUSTED_PROXIES` | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed: IP addresses or ranges, separated by **commas** on every system (IPv6 addresses contain colons). From anyone else the headers are ignored. An entry that isn't an address or range stops the start | (nobody) | `127.0.0.1,172.16.0.0/12` |
 
 Spring Boot settings work too, for example `SERVER_PORT=9090` for another port.
+
+**A content base URL is not a security boundary.** It moves file content, uploads and thumbnails to another address (a CDN, or a port the proxy treats differently), but that address gets the same sign-in as the app: a page served from it, such as an uploaded HTML file, could act as the signed-in user there. Filemat already serves HTML, XML and SVG files as plain text, so an uploaded file doesn't run as a page; don't rely on the content address to isolate untrusted files further.
 
 ## Security Defaults
 
@@ -44,6 +47,13 @@ These paths are blocked from access when `FM_HIDE_SENSITIVE_FOLDERS=true` (defau
 | `/var/lib/postgresql` | PostgreSQL data |
 | `/var/lib/docker` | Docker data |
 | `/var/run/docker.sock` | Docker socket |
+| `/proc`, `/sys` | The running system: every process's environment (Filemat's own included) and the kernel's settings |
+| `/etc/letsencrypt` | Certificate private keys |
+| `/home/*/.aws`, `.azure`, `.kube`, `.docker` | Cloud and container credentials |
+| `/home/*/.git-credentials`, `.netrc` | Saved passwords of Git and other tools |
+| `/home/*/.bash_history`, `.zsh_history` | Command history, which can hold typed secrets |
+| `/home/*/.local/share/keyrings` | Saved passwords of the desktop |
+| `/home/*/.mozilla`, `.thunderbird`, `.config/google-chrome`, `.config/chromium`, `.config/microsoft-edge`, `.config/BraveSoftware`, `.config/vivaldi`, `.config/opera` | Browser and mail profiles with saved passwords and cookies |
 | `/var/lib/filemat` | Filemat data folder |
 
 #### Windows
@@ -80,11 +90,11 @@ The rest of `AppData` is not blocked.
 
 Use `FM_NON_SENSITIVE_FOLDERS` to exclude paths from this list. Write them as in the list, for example `C:/Users/*/.ssh` or `C:\Users\*\.ssh`.
 
-Use `FM_HIDDEN_FOLDER_PATHS` to add additional blocked paths. Give each folder's full path: `*` is not a wildcard there, and Filemat prints a warning at startup for each entry that has one. The same goes for `FM_FORCE_DELETABLE_FOLDERS`. Only `FM_NON_SENSITIVE_FOLDERS` takes `*`, because it names entries of the list above.
+Use `FM_HIDDEN_FOLDER_PATHS` to add additional blocked paths. A path that goes through a linked folder (or, on Windows, an 8.3 short name) is also blocked at its real path, and Filemat prints it at startup. Give each folder's full path: `*` is not a wildcard there, and Filemat prints a warning at startup for each entry that has one. The same goes for `FM_FORCE_DELETABLE_FOLDERS`. Only `FM_NON_SENSITIVE_FOLDERS` takes `*`, because it names entries of the list above.
 
 ### Non-Deletable System Paths
 
-These paths cannot be deleted through Filemat (unless overridden with `FM_FORCE_DELETABLE_FOLDERS`):
+These paths cannot be deleted, moved or renamed through Filemat (unless overridden with `FM_FORCE_DELETABLE_FOLDERS`):
 
 Linux:
 
@@ -132,9 +142,11 @@ Granted to a user or role on a specific file or folder.
 | `RENAME` | Rename the file |
 | `MOVE` | Move the file |
 
+A share link of a folder serves everything inside it, including subfolders where the person who shared it has a narrower grant or none. Only the folder that is shared needs `SHARE` (and `READ`). So `SHARE` on a folder lets that user publish everything below it: to keep a subfolder private, don't give `SHARE` on the folders above it. Hidden, sensitive and unexposed folders and the Filemat data folder stay blocked in a share.
+
 ### Permission levels
 
-Each system permission has a level (shown above). Users can only create, edit or delete roles, and assign roles or edit users, whose highest permission level is not above their own highest level. When editing a role, they also cannot grant a permission they do not have themselves.
+Each system permission has a level (shown above). Users can only create, edit or delete roles, and assign roles or edit users, whose highest permission level is not above their own highest level. When editing a role, they also cannot grant a permission they do not have themselves. The level is a rank, not a list of rights: a user with `MANAGE_USERS` (level 3) can assign any role up to level 3, to themselves too, so give level 3 permissions only to users trusted as admins.
 
 ### Built-in roles
 

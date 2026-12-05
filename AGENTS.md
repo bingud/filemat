@@ -68,7 +68,7 @@ Working Directory: `./web`
 
 ## Project information
 
-- Windows support: start at `docs/windows-status.md` (what's left, and which doc holds what).
+- Windows user docs: `docs/windows.md`.
 
 ### Frontend
 
