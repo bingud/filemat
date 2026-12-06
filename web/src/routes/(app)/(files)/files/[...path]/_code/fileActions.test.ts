@@ -1,22 +1,39 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { FullFileMetadata } from "$lib/code/auth/types"
 
-const deleteFilesMock = vi.hoisted(() => vi.fn())
+const filesMocks = vi.hoisted(() => ({
+    deleteFiles: vi.fn(),
+    downloadFilesAsZip: vi.fn(),
+    downloadFilesAsFolder: vi.fn(async () => {}),
+    supportsDirectoryPicker: vi.fn(() => true),
+}))
+const deleteFilesMock = filesMocks.deleteFiles
 vi.mock(`$lib/code/module/files/files`, () => ({
-    deleteFiles: deleteFilesMock,
+    ...filesMocks,
     deleteWarning: () => ``,
 }))
 vi.mock(`$app/navigation`, () => ({ goto: vi.fn() }))
 
+const safeFetchMock = vi.hoisted(() => vi.fn())
+vi.mock(`$lib/code/util/codeUtil.svelte`, async (importOriginal) => ({
+    ...(await importOriginal<typeof import("$lib/code/util/codeUtil.svelte")>()),
+    safeFetch: safeFetchMock,
+}))
+
 // A plain stand-in for the files page state. The real one is created by the page, and its `$derived` values don't update in unit tests.
 const fakeFilesState = vi.hoisted(() => ({
+    path: `/`,
     isSearchOpen: false,
     search: { entries: null as unknown[] | null },
     selectedEntries: { metaList: [] as unknown[], searchList: [] as string[] },
+    data: { entries: null as unknown[] | null, folderMeta: null as unknown },
+    ui: { newFilePopoverOpen: false },
+    getShareToken: (): string | undefined => undefined,
 }))
 vi.mock(`$lib/code/stateObjects/filesState.svelte`, () => ({ filesState: fakeFilesState }))
 
 let confirmMessage = ``
+const downloadChooserShow = vi.hoisted(() => vi.fn())
 vi.mock(`$lib/code/stateObjects/subState/utilStates.svelte`, () => ({
     confirmDialogState: {
         show: async (options: { message: string }) => {
@@ -24,11 +41,11 @@ vi.mock(`$lib/code/stateObjects/subState/utilStates.svelte`, () => ({
             return true
         },
     },
-    downloadChooserState: {},
+    downloadChooserState: { show: downloadChooserShow },
     folderSelectorState: {},
 }))
 
-import { deletedNames, option_deleteSelectedFiles } from "./fileActions"
+import { deletedNames, handleNewFolder, option_deleteSelectedFiles, option_downloadCurrentFolder } from "./fileActions"
 
 function meta(path: string): FullFileMetadata {
     return { path, modifiedDate: 0, createdDate: 0, fileType: `FILE`, size: 1 } as FullFileMetadata
@@ -80,6 +97,64 @@ describe(`option_deleteSelectedFiles`, () => {
 
         expect(deleteFilesMock).not.toHaveBeenCalled()
         expect(confirmMessage).toBe(``)
+    })
+})
+
+describe(`option_downloadCurrentFolder`, () => {
+    const folderHandle = { name: `Target` } as FileSystemDirectoryHandle
+
+    afterEach(() => {
+        vi.clearAllMocks()
+        fakeFilesState.data.folderMeta = null
+    })
+
+    it(`saves the folder's files to the picked folder when Files is chosen, without a ZIP`, async () => {
+        fakeFilesState.data.folderMeta = { ...meta(`/photos`), fileType: `FOLDER` }
+        downloadChooserShow.mockResolvedValue({ kind: `folder`, handle: folderHandle })
+
+        await option_downloadCurrentFolder()
+
+        expect(filesMocks.downloadFilesAsFolder).toHaveBeenCalledWith([`/photos`], folderHandle, undefined)
+        expect(filesMocks.downloadFilesAsZip).not.toHaveBeenCalled()
+    })
+
+    it(`downloads a ZIP when Zip is chosen`, async () => {
+        fakeFilesState.data.folderMeta = { ...meta(`/photos`), fileType: `FOLDER` }
+        downloadChooserShow.mockResolvedValue({ kind: `zip` })
+
+        await option_downloadCurrentFolder()
+
+        expect(filesMocks.downloadFilesAsZip).toHaveBeenCalledWith([`/photos`], undefined)
+        expect(filesMocks.downloadFilesAsFolder).not.toHaveBeenCalled()
+    })
+})
+
+describe(`handleNewFolder`, () => {
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        safeFetchMock.mockReset()
+        fakeFilesState.path = `/`
+        fakeFilesState.data.entries = null
+    })
+
+    it(`lists the new folder so it can be saved right away`, async () => {
+        vi.stubGlobal(`prompt`, () => `New folder`)
+        safeFetchMock.mockResolvedValue({
+            failed: false,
+            code: { notFound: false, failed: false, serverDown: false },
+            json: () => ({}),
+        })
+        fakeFilesState.path = `/home`
+        fakeFilesState.data.entries = []
+
+        await handleNewFolder()
+
+        expect(safeFetchMock).toHaveBeenCalledWith(`/api/v1/folder/create`, expect.anything())
+        const entries = fakeFilesState.data.entries as FullFileMetadata[]
+        expect(entries).toHaveLength(1)
+        expect(entries[0].path).toBe(`/home/New folder`)
+        // The menu offers Save only when the entry says whether it's saved
+        expect(entries[0].isSaved).toBe(false)
     })
 })
 

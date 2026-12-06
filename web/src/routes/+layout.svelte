@@ -13,7 +13,7 @@
     import { downloadState } from '$lib/code/stateObjects/subState/downloadState.svelte';
     import ConfirmDialog from '$lib/component/popover/ConfirmDialog.svelte';
     import DownloadChooserDialog from '$lib/component/popover/DownloadChooserDialog.svelte';
-    import { confirmDialogState, downloadChooserState, inputDialogState, uploadConflictDialogState } from '$lib/code/stateObjects/subState/utilStates.svelte';
+    import { confirmDialogState, inputDialogState, uploadConflictDialogState } from '$lib/code/stateObjects/subState/utilStates.svelte';
     import InputDialog from '$lib/component/popover/InputDialog.svelte';
     import UploadConflictDialog from '$lib/component/popover/UploadConflictDialog.svelte';
     import { onUserIdleChange } from '$lib/code/util/stateUtils';
@@ -113,7 +113,7 @@
 
 <!-- Confirmation Dialog -->
 <ConfirmDialog bind:this={confirmDialogState.element} />
-<DownloadChooserDialog bind:this={downloadChooserState.element} />
+<DownloadChooserDialog />
 <InputDialog bind:this={inputDialogState.element}></InputDialog>
 <UploadConflictDialog bind:this={uploadConflictDialogState.element}></UploadConflictDialog>
 {#if auth.isAdmin}
