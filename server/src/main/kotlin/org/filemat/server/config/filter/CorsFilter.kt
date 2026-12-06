@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * A request with an auth cookie must match that token's SPA origin.
  * A `@Cors` route with no cookie allows any origin.
+ * Only `/api` is checked: the pages and their files are public.
  */
 @Order(0)
 @Component
@@ -28,13 +29,19 @@ class CorsFilter(
     private val contextPath = normalizeContextPath(configuredContextPath)
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, filterChain: FilterChain) {
+        val path = requestPath(request)
+        // Pages and their files are public. Browsers send `Origin` with module scripts, even from the same site.
+        if (path != "/api" && !path.startsWith("/api/")) {
+            filterChain.doFilter(request, response)
+            return
+        }
+
         val origin = request.getHeader("Origin")
         val crossOrigin = origin != null && !CorsOriginRegistry.isSameOrigin(request, origin)
         val options = request.method.equals("OPTIONS", ignoreCase = true)
-        val path = if (crossOrigin || options) requestPath(request) else null
 
         if (crossOrigin) {
-            val route = path!!.removePrefix("/api")
+            val route = path.removePrefix("/api")
             val token = request.getAuthToken()
             if (!token.isNullOrBlank()) {
                 if (!CorsOriginRegistry.allows(token, origin)) {
@@ -74,7 +81,7 @@ class CorsFilter(
             }
         }
 
-        if (options && path!!.startsWith("/api")) {
+        if (options) {
             response.status = HttpServletResponse.SC_NO_CONTENT
             return
         }

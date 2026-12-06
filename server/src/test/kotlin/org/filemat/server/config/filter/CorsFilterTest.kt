@@ -350,6 +350,39 @@ class CorsFilterTest {
     }
 
     @Test
+    fun `page files load behind an untrusted HTTPS proxy`() {
+        listOf(CorsFilter() to "/_app/immutable/chunks/a.js", CorsFilter("/filemat") to "/filemat/_app/immutable/chunks/a.js").forEach { (filter, uri) ->
+            // A logged-in browser loading a module script
+            val request = throughHttpsProxy()
+            request.method = "GET"
+            request.requestURI = uri
+            request.setCookies(Cookie(Props.Cookies.authToken, "untrusted-proxy-page-token"))
+            val response = MockHttpServletResponse()
+            val chain = mockk<FilterChain>(relaxed = true)
+
+            filter.doFilter(request, response, chain)
+
+            assertEquals(200, response.status, uri)
+            assertNull(response.getHeader("Access-Control-Allow-Origin"), uri)
+            verify { chain.doFilter(any(), any()) }
+        }
+    }
+
+    @Test
+    fun `a path that only starts like api is a page`() {
+        val request = MockHttpServletRequest("GET", "/apiary")
+        request.addHeader("Origin", "https://evil.example")
+        request.serverName = "203.0.113.10"
+        val response = MockHttpServletResponse()
+        val chain = mockk<FilterChain>(relaxed = true)
+
+        filter.doFilter(request, response, chain)
+
+        assertEquals(200, response.status)
+        verify { chain.doFilter(any(), any()) }
+    }
+
+    @Test
     fun `another site is refused without the proxy explanation`() {
         val request = throughHttpsProxy()
         request.removeHeader("Origin")
