@@ -14,6 +14,8 @@ Features: user auth, file permissions, public file sharing
 
 ## Build, Lint, and Test Commands
 
+"Run tests" means all three: the server tests on Windows, the server tests on Linux, and the web tests.
+
 ### Server (Kotlin/Spring Boot)
 Working Directory: `./server` (on Windows use `.\gradlew.bat`, and set env vars in PowerShell with `$env:FM_DEV_MODE = "true"`)
 - **Build**: `./gradlew build`. `bootJar` also builds `../web` with the installed npm and puts it in the JAR; `-PskipWeb` leaves it out.
