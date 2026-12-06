@@ -323,7 +323,7 @@
 <!-- 5.5, lg 6.5 -->
 <div class="page">
     <div class="w-full flex h-full min-h-0">
-        <div class="w-full {filesState.ui.detailsOpen ? 'w-[calc(100%-20rem)]' : 'w-full'} lg:w-full flex flex-col h-full">
+        <div class="w-full {filesState.ui.detailsOpen ? 'w-[calc(100%-20rem)]' : 'w-full'} lg:w-full min-w-0 flex flex-col h-full">
             <!-- Header -->
             <div class="w-full shrink-0 lg:mt-2   overflow-y-auto custom-scrollbar lg:gutter-stable-both">
                 <div class="
@@ -337,9 +337,10 @@
                     </div>
 
                     <!-- Lower row -->
-                    <div class="w-full h-[2.5rem] flex items-center justify-between">
+                    <!-- A size container: its buttons can't widen the page. Labels give way to icons when it is narrow (lg:@max-lg), and if the buttons still don't fit, it scrolls. -->
+                    <div class="@container w-full h-[2.5rem] flex items-center justify-between gap-2 overflow-x-auto overflow-y-hidden scrollbar-none">
                         <!-- Left buttons -->
-                        <div class="h-full flex items-center gap-2">
+                        <div class="h-full flex items-center gap-2 shrink-0">
                             {#if filesState.isSearchOpen && filesState.search.searchPath !== filesState.path}
                                 <button on:click={closeSearchedFile} title="Back to search" class="file-action-button"><ArrowLeftIcon /></button>
                             {/if}
@@ -373,7 +374,7 @@
                         </div>
 
                         <!-- Right buttons -->
-                        <div class="h-full flex items-center gap-2">
+                        <div class="h-full flex items-center gap-2 shrink-0">
                             {#if filesState.meta.type === "allShared"}
                                 <MissingSharesButton></MissingSharesButton>
                             {/if}
@@ -399,11 +400,11 @@
                             {#if textFileViewerState.isFileSavable}
                                 <button on:click={option_cancelFileEdit} title="Cancel file editing" class="file-action-button"><UndoIcon /></button>
                             
-                                <button on:click={() => { saveEditedFile() }} class="h-full flex items-center justify-center gap-2 bg-surface-content-button rounded-md px-4">
+                                <button on:click={() => { saveEditedFile() }} title="Save the file" class="h-full flex items-center justify-center gap-2 bg-surface-content-button rounded-md px-4">
                                     <div class="h-[1.2rem]">
                                         <SaveIcon />
                                     </div>
-                                    <p>Save</p>
+                                    <p class="lg:@max-lg:hidden">Save</p>
                                 </button>
                             {/if}
 

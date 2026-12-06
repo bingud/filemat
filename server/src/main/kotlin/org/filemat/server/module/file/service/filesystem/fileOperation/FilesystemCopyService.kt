@@ -46,9 +46,9 @@ class FilesystemCopyService(
         ignorePermissions: Boolean?,
         copyResolvedSymlinks: Boolean?,
     ): Result<Unit> {
-        // A name that differs only in case is the same file in a case-insensitive folder.
-        // Checked before locking, because both names share one lock.
-        if (isCaseOnlyRename(canonicalSource, canonicalDestination)) return Result.reject("A file or folder already exists at the destination.")
+        // A copy onto the file itself, also under a name that differs only in case in a case-insensitive folder.
+        // Checked before locking, because both paths share one lock and the copy would fail as a file being modified.
+        if (canonicalSource.pathKey == canonicalDestination.pathKey) return Result.reject("A file or folder already exists at the destination.")
 
         return fileLockService.tryWithLock(
             canonicalSource.path to LockType.READ,

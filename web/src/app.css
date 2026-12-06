@@ -88,6 +88,9 @@ h1 {
 @utility min-size-0 {
     @apply min-w-0 min-h-0;
 }
+@utility scrollbar-none {
+    scrollbar-width: none;
+}
 @utility max-size-sv {
     @apply max-w-svw max-h-svh;
 }

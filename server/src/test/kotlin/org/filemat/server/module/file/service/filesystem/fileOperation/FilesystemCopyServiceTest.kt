@@ -305,6 +305,29 @@ class FilesystemCopyServiceTest {
     }
 
     @Test
+    fun `a copy onto the file itself already exists`() {
+        val source = Files.writeString(tempDir.resolve("a.txt"), "x")
+        readable.add(source)
+
+        val result = copy(source, source)
+
+        assertNotSuccessful(result)
+        assertEquals("A file or folder already exists at the destination.", result.error)
+        assertEquals("x", Files.readString(source))
+    }
+
+    @Test
+    fun `a copy of a folder onto itself already exists`() {
+        val source = Files.createDirectories(tempDir.resolve("folder"))
+        readable.add(source)
+
+        val result = copy(source, source)
+
+        assertNotSuccessful(result)
+        assertEquals("A file or folder already exists at the destination.", result.error)
+    }
+
+    @Test
     @EnabledOnOs(OS.WINDOWS)
     fun `a file locked by another program is not copied`() {
         val source = Files.writeString(tempDir.resolve("a.txt"), "x")

@@ -39,12 +39,15 @@
                     <SortDescendingIcon></SortDescendingIcon>
                 {/if}
             </div>
-            {#if filesState.isShared}
-                <p class="xs:hidden">{shortModeLabels[mode]}</p>
-                <p class="hidden xs:block capitalize">{mode}</p>
-            {:else}
-                <p class="capitalize">{mode}</p>
-            {/if}
+            <!-- No label on a narrow desktop toolbar (details sidebar open), so the buttons fit -->
+            <div class="lg:@max-lg:hidden">
+                {#if filesState.isShared}
+                    <p class="xs:hidden">{shortModeLabels[mode]}</p>
+                    <p class="hidden xs:block capitalize">{mode}</p>
+                {:else}
+                    <p class="capitalize">{mode}</p>
+                {/if}
+            </div>
         </div>
     </Popover.Trigger>
     <Popover.Content preventScroll={true} align="end" class="relative z-popover">

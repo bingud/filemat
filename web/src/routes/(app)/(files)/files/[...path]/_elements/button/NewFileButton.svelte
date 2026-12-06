@@ -17,7 +17,7 @@
             <div class="h-[1.2rem]">
                 <PlusIcon></PlusIcon>
             </div>
-            <p>New</p>
+            <p class="lg:@max-lg:hidden">New</p>
         </div>
     </Popover.Trigger>
     <Popover.Content preventScroll={true} align="end" class="relative z-popover">
