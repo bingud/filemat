@@ -67,6 +67,7 @@ class TusService(
             val storageFolder = uploadFolder.resolve(Props.uploadSubfolderName)
             when {
                 !Files.exists(storageFolder, LinkOption.NOFOLLOW_LINKS) -> {
+                    if (!Files.exists(uploadFolder)) println("Creating the upload folder $uploadFolder")
                     Files.createDirectories(uploadFolder)
                     Files.createDirectory(storageFolder)
                 }

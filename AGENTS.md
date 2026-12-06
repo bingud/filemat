@@ -37,8 +37,14 @@ Working Directory: `./web`
 
 ### Running the app yourself (agents)
 The default ports, 8080 (server) and 5173 (web dev server), are reserved for the user's own runtime. When an agent starts the app, it uses other ports:
-- **Server**: port 8090, via `SERVER_PORT`. Also set `FM_DATA_DIR` to a temporary folder, so the user's data folder is never touched. On Windows: `$env:SERVER_PORT = "8090"; $env:FM_DATA_DIR = "$env:TEMP\fm-agent\data"; .\gradlew.bat bootRun -PskipWeb`
+- **Server**: port 8090, via `SERVER_PORT`, and `FM_DATA_DIR` set to a temporary folder. On Windows: `$env:SERVER_PORT = "8090"; $env:FM_DATA_DIR = "$env:TEMP\fm-agent\data"; .\gradlew.bat bootRun -PskipWeb`. On Linux and WSL: `SERVER_PORT=8090 FM_DATA_DIR=/tmp/fm-agent/data ./gradlew bootRun -PskipWeb`
 - **Web**: port 5174, with its API proxy pointed at that server: `FM_DEV_BACKEND=http://localhost:8090 npm run dev -- --port 5174 --strictPort`
+
+The default data folders, `/var/lib/filemat` (Linux, WSL) and `%LOCALAPPDATA%\Filemat` (Windows), hold the user's own database. Agents never use them:
+- Every Filemat an agent starts (bootRun, a JAR, a release, a Windows zip, a script) gets `FM_DATA_DIR` pointing to a new temporary folder. No exceptions for "quick" runs.
+- A build too old to read `FM_DATA_DIR` runs only where the default folder isn't the user's: a VM, or a private mount namespace with a temporary folder mounted over it (`unshare -rm bash -c "mount --bind <temp>/data /var/lib/filemat && ..."`). Otherwise don't run it.
+- Never set up, log in to, migrate, reset, repair or baseline (Flyway), copy over, move or delete the database in a default folder. Reading it to diagnose a problem is fine, opened read-only.
+- Remove the temporary data folder when done.
 
 While a server or web dev server the agent started itself is running, every message ends with `backend running` or `frontend running` (both lines if both are running).
 
