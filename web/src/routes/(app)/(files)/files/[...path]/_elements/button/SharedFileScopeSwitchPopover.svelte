@@ -25,33 +25,35 @@
             <p class="capitalize">Show all</p>
         </div>
     </Popover.Trigger>
-    <Popover.Content preventScroll={true} align="end" class="relative z-50">
-        <div class="w-[14rem] surface-popover-container">
-            <button on:click={() => set(false)} class="surface-popover-button">
-                <div class="size-5 flex-shrink-0">
-                    {#if sharedFilesPageState.showAll === false}
-                        {#if filesState.metaLoading}
-                            ...
-                        {:else}
-                            <CheckmarkIcon />
+    <Popover.Portal>
+        <Popover.Content preventScroll={true} align="end" class="relative z-50">
+            <div class="w-[14rem] surface-popover-container">
+                <button on:click={() => set(false)} class="surface-popover-button">
+                    <div class="size-5 flex-shrink-0">
+                        {#if sharedFilesPageState.showAll === false}
+                            {#if filesState.metaLoading}
+                                ...
+                            {:else}
+                                <CheckmarkIcon />
+                            {/if}
                         {/if}
-                    {/if}
-                </div>
-                <span>Only shared by me</span>
-            </button>
+                    </div>
+                    <span>Only shared by me</span>
+                </button>
 
-            <button on:click={() => set(true)} class="surface-popover-button">
-                <div class="size-5 flex-shrink-0">
-                    {#if sharedFilesPageState.showAll === true}
-                        {#if filesState.metaLoading}
-                            ...
-                        {:else}
-                            <CheckmarkIcon />
+                <button on:click={() => set(true)} class="surface-popover-button">
+                    <div class="size-5 flex-shrink-0">
+                        {#if sharedFilesPageState.showAll === true}
+                            {#if filesState.metaLoading}
+                                ...
+                            {:else}
+                                <CheckmarkIcon />
+                            {/if}
                         {/if}
-                    {/if}
-                </div>
-                <span>All shared files</span>
-            </button>
-        </div>
-    </Popover.Content>
+                    </div>
+                    <span>All shared files</span>
+                </button>
+            </div>
+        </Popover.Content>
+    </Popover.Portal>
 </Popover.Root>

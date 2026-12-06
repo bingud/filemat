@@ -20,35 +20,37 @@
             <p class="lg:@max-lg:hidden">New</p>
         </div>
     </Popover.Trigger>
-    <Popover.Content preventScroll={true} align="end" class="relative z-popover">
-        <div class="w-[14rem] surface-popover-container">
-            <button on:click={handleUpload} class="surface-popover-button">
-                <div class="size-5 shrink-0">
-                    <PlusIcon />
-                </div>
-                <span>Upload files</span>
-            </button>
-            <button on:click={handleUploadFolder} class="surface-popover-button">
-                <div class="size-5 shrink-0">
-                    <FolderIcon />
-                </div>
-                <span>Upload folder</span>
-            </button>
+    <Popover.Portal>
+        <Popover.Content preventScroll={true} align="end" class="relative z-popover">
+            <div class="w-[14rem] surface-popover-container">
+                <button on:click={handleUpload} class="surface-popover-button">
+                    <div class="size-5 shrink-0">
+                        <PlusIcon />
+                    </div>
+                    <span>Upload files</span>
+                </button>
+                <button on:click={handleUploadFolder} class="surface-popover-button">
+                    <div class="size-5 shrink-0">
+                        <FolderIcon />
+                    </div>
+                    <span>Upload folder</span>
+                </button>
 
-            <hr class="basic-hr my-2">
+                <hr class="basic-hr my-2">
 
-            <button on:click={handleNewFolder} class="surface-popover-button">
-                <div class="size-5 shrink-0">
-                    <FolderIcon />
-                </div>
-                <span>Empty folder</span>
-            </button>
-            <button on:click={handleNewFile} class="surface-popover-button">
-                <div class="size-5 shrink-0">
-                    <FileIcon />
-                </div>
-                <span>Empty file</span>
-            </button>
-        </div>
-    </Popover.Content>
+                <button on:click={handleNewFolder} class="surface-popover-button">
+                    <div class="size-5 shrink-0">
+                        <FolderIcon />
+                    </div>
+                    <span>Empty folder</span>
+                </button>
+                <button on:click={handleNewFile} class="surface-popover-button">
+                    <div class="size-5 shrink-0">
+                        <FileIcon />
+                    </div>
+                    <span>Empty file</span>
+                </button>
+            </div>
+        </Popover.Content>
+    </Popover.Portal>
 </Popover.Root>

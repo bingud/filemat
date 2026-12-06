@@ -50,78 +50,80 @@
             </div>
         </div>
     </Popover.Trigger>
-    <Popover.Content preventScroll={true} align="end" class="relative z-popover">
-        <div class="w-[14rem] surface-popover-container">
-            {#each entriesOf(fileSortingModes) as [modeId, modeName]}
-                {@const isSelected = mode === modeId}
+    <Popover.Portal>
+        <Popover.Content preventScroll={true} align="end" class="relative z-popover">
+            <div class="w-[14rem] surface-popover-container">
+                {#each entriesOf(fileSortingModes) as [modeId, modeName]}
+                    {@const isSelected = mode === modeId}
 
-                <button on:click={() => setMode(modeId)} class="surface-popover-button">
+                    <button on:click={() => setMode(modeId)} class="surface-popover-button">
+                        <div class="size-3 flex-shrink-0">
+                            {#if isSelected}
+                                <CircleIcon />
+                            {/if}
+                        </div>
+                        <span>{modeName}</span>
+                    </button>
+                {/each}
+
+                <hr class="basic-hr my-2">
+
+                <button on:click={() => { setDirection("asc") }} class="surface-popover-button">
+                    <div class="size-5 flex-shrink-0">
+                        {#if filesState.sortingDirection === "asc"}
+                            <SortAscendingIcon />
+                        {/if}
+                    </div>
+                    <span>
+                        {#if mode === "name"}
+                            A to Z
+                        {:else if mode === "modified"}
+                            Newest first
+                        {:else if mode === "size"}
+                            Smallest first
+                        {:else if mode === "created"}
+                            Newest first
+                        {/if}
+                    </span>
+                </button>
+                <button on:click={() => { setDirection("desc") }} class="surface-popover-button">
+                    <div class="size-5 flex-shrink-0">
+                        {#if filesState.sortingDirection === "desc"}
+                            <SortDescendingIcon />
+                        {/if}
+                    </div>
+                    <span>
+                        {#if mode === "name"}
+                            Z to A
+                        {:else if mode === "modified"}
+                            Oldest first
+                        {:else if mode === "size"}
+                            Largest first
+                        {:else if mode === "created"}
+                            Oldest first
+                        {/if}
+                    </span>
+                </button>
+
+                <hr class="basic-hr my-2">
+
+                <button on:click={() => { setMixFilesAndFolders(false) }} class="surface-popover-button">
                     <div class="size-3 flex-shrink-0">
-                        {#if isSelected}
+                        {#if !filesState.mixFilesAndFolders}
                             <CircleIcon />
                         {/if}
                     </div>
-                    <span>{modeName}</span>
+                    <span>Separate folders</span>
                 </button>
-            {/each}
-
-            <hr class="basic-hr my-2">
-
-            <button on:click={() => { setDirection("asc") }} class="surface-popover-button">
-                <div class="size-5 flex-shrink-0">
-                    {#if filesState.sortingDirection === "asc"}
-                        <SortAscendingIcon />
-                    {/if}
-                </div>
-                <span>
-                    {#if mode === "name"}
-                        A to Z
-                    {:else if mode === "modified"}
-                        Newest first
-                    {:else if mode === "size"}
-                        Smallest first
-                    {:else if mode === "created"}
-                        Newest first
-                    {/if}
-                </span>
-            </button>
-            <button on:click={() => { setDirection("desc") }} class="surface-popover-button">
-                <div class="size-5 flex-shrink-0">
-                    {#if filesState.sortingDirection === "desc"}
-                        <SortDescendingIcon />
-                    {/if}
-                </div>
-                <span>
-                    {#if mode === "name"}
-                        Z to A
-                    {:else if mode === "modified"}
-                        Oldest first
-                    {:else if mode === "size"}
-                        Largest first
-                    {:else if mode === "created"}
-                        Oldest first
-                    {/if}
-                </span>
-            </button>
-
-            <hr class="basic-hr my-2">
-
-            <button on:click={() => { setMixFilesAndFolders(false) }} class="surface-popover-button">
-                <div class="size-3 flex-shrink-0">
-                    {#if !filesState.mixFilesAndFolders}
-                        <CircleIcon />
-                    {/if}
-                </div>
-                <span>Separate folders</span>
-            </button>
-            <button on:click={() => { setMixFilesAndFolders(true) }} class="surface-popover-button">
-                <div class="size-3 flex-shrink-0">
-                    {#if filesState.mixFilesAndFolders}
-                        <CircleIcon />
-                    {/if}
-                </div>
-                <span>Mix folders</span>
-            </button>
-        </div>
-    </Popover.Content>
+                <button on:click={() => { setMixFilesAndFolders(true) }} class="surface-popover-button">
+                    <div class="size-3 flex-shrink-0">
+                        {#if filesState.mixFilesAndFolders}
+                            <CircleIcon />
+                        {/if}
+                    </div>
+                    <span>Mix folders</span>
+                </button>
+            </div>
+        </Popover.Content>
+    </Popover.Portal>
 </Popover.Root>

@@ -41,67 +41,69 @@
                 <GridIcon />
             {/if}
         </Popover.Trigger>
-        <Popover.Content preventScroll={true} align="end" class="relative z-50">
-            <div class="w-[12rem] surface-popover-container">
-                <button
-                    onclick={() => setView("rows")}
-                    class="surface-popover-button"
-                >
-                    <div class="size-3 flex-shrink-0">
-                        {#if filesState.ui.fileViewType === "rows"}
-                            <CircleIcon />
-                        {/if}
-                    </div>
-                    <span>Rows</span>
-                </button>
-                <button
-                    onclick={() => setView("grid")}
-                    class="surface-popover-button"
-                >
-                    <div class="size-3 flex-shrink-0">
-                        {#if filesState.ui.fileViewType === "grid"}
-                            <CircleIcon />
-                        {/if}
-                    </div>
-                    <span>Grid</span>
-                </button>
-
-                <hr class="basic-hr my-2" />
-
-                <div class="px-2 py-1 text-[0.9rem] opacity-60">
-                    Preview Size
-                </div>
-
-                {#each previewSizes.filter(s => s !== fullscreenPreviewSize || filesState.ui.fileViewType === "grid") as size}
+        <Popover.Portal>
+            <Popover.Content preventScroll={true} align="end" class="relative z-50">
+                <div class="w-[12rem] surface-popover-container">
                     <button
-                        onclick={() => setPreviewSize(size)}
+                        onclick={() => setView("rows")}
                         class="surface-popover-button"
                     >
                         <div class="size-3 flex-shrink-0">
-                            {#if currentSize === size}
+                            {#if filesState.ui.fileViewType === "rows"}
                                 <CircleIcon />
                             {/if}
                         </div>
-                        <span>{previewSizeLabels[size]}</span>
+                        <span>Rows</span>
                     </button>
-                {/each}
+                    <button
+                        onclick={() => setView("grid")}
+                        class="surface-popover-button"
+                    >
+                        <div class="size-3 flex-shrink-0">
+                            {#if filesState.ui.fileViewType === "grid"}
+                                <CircleIcon />
+                            {/if}
+                        </div>
+                        <span>Grid</span>
+                    </button>
 
-                {#if filesState.ui.fileViewType === "grid" && currentSize === fullscreenPreviewSize}
                     <hr class="basic-hr my-2" />
 
-                    <button
-                        onclick={toggleScrollSnap}
-                        class="surface-popover-button"
-                    >
-                        <div class="size-3 flex-shrink-0">
-                            {#if appState.settings.fullscreenScrollSnap}
-                                <CircleIcon />
-                            {/if}
-                        </div>
-                        <span>Scroll snap</span>
-                    </button>
-                {/if}
-            </div>
-        </Popover.Content>
+                    <div class="px-2 py-1 text-[0.9rem] opacity-60">
+                        Preview Size
+                    </div>
+
+                    {#each previewSizes.filter(s => s !== fullscreenPreviewSize || filesState.ui.fileViewType === "grid") as size}
+                        <button
+                            onclick={() => setPreviewSize(size)}
+                            class="surface-popover-button"
+                        >
+                            <div class="size-3 flex-shrink-0">
+                                {#if currentSize === size}
+                                    <CircleIcon />
+                                {/if}
+                            </div>
+                            <span>{previewSizeLabels[size]}</span>
+                        </button>
+                    {/each}
+
+                    {#if filesState.ui.fileViewType === "grid" && currentSize === fullscreenPreviewSize}
+                        <hr class="basic-hr my-2" />
+
+                        <button
+                            onclick={toggleScrollSnap}
+                            class="surface-popover-button"
+                        >
+                            <div class="size-3 flex-shrink-0">
+                                {#if appState.settings.fullscreenScrollSnap}
+                                    <CircleIcon />
+                                {/if}
+                            </div>
+                            <span>Scroll snap</span>
+                        </button>
+                    {/if}
+                </div>
+            </Popover.Content>
+        </Popover.Portal>
     </Popover.Root>
 {/if}
