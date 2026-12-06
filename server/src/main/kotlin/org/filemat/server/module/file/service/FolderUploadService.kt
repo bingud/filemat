@@ -658,7 +658,7 @@ class FolderUploadService(
     // Resolve and authorize the selected destination folder before manifest paths
     // are joined under it.
     private fun resolveDestinationParent(user: Principal, destinationPath: String): Result<FilePath> {
-        val destinationParent = resolvePath(FilePath.of(destinationPath), state.app.followSymlinks).let {
+        val destinationParent = fileService.resolvePathFor(user, FilePath.of(destinationPath)).let {
             if (it.isNotSuccessful) return it.cast()
             it.value
         }

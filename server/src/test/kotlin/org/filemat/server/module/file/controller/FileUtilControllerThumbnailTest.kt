@@ -52,7 +52,7 @@ class FileUtilControllerThumbnailTest {
     private fun setUp(): String {
         val file = Files.writeString(tempDir.resolve("photo.png"), "x")
         val canonical = FilePath.ofAlreadyNormalized(file)
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } returns Result.ok(canonical)
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(canonical)
         every { fileService.getMetadata(any(), any(), any(), any()) } returns Result.ok(
             FileMetadata(
                 path = file.toString(), modifiedDate = 1, createdDate = 1, fileType = FileType.FILE,
@@ -108,7 +108,7 @@ class FileUtilControllerThumbnailTest {
         val fifo = tempDir.resolve("photo.png")
         ProcessBuilder("mkfifo", fifo.toString()).start().waitFor()
         assumeTrue(Files.exists(fifo), "mkfifo failed")
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(fifo))
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(fifo))
         every { fileService.getMetadata(any(), any(), any(), any()) } returns Result.ok(
             FileMetadata(
                 path = fifo.toString(), modifiedDate = 1, createdDate = 1, fileType = FileType.FILE,
@@ -132,7 +132,7 @@ class FileUtilControllerThumbnailTest {
     fun `no preview is made of something that isn't a file with data`() {
         // Runs everywhere: a folder named like an image stands in for a pipe or a device
         val folder = Files.createDirectory(tempDir.resolve("clip.png"))
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(folder))
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(folder))
         every { fileService.getMetadata(any(), any(), any(), any()) } returns Result.ok(
             FileMetadata(
                 path = folder.toString(), modifiedDate = 1, createdDate = 1, fileType = FileType.FILE,

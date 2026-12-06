@@ -20,13 +20,14 @@ import org.filemat.server.module.file.service.FileLockService
 import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.testPrincipal
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
 class FileFolderEntriesServiceTest {
 
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths()
     private val service = FileFolderEntriesService(
         fileService = fileService,
         fileVisibilityService = mockk(),

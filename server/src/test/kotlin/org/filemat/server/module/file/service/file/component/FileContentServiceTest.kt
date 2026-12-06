@@ -16,6 +16,7 @@ import org.filemat.server.testutil.setReadOnly
 import org.filemat.server.testutil.symlinkOrSkip
 import org.filemat.server.testutil.withFileLocked
 import org.filemat.server.testutil.withReadDenied
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -48,7 +49,7 @@ class FileContentServiceTest {
     lateinit var tempDir: Path
 
     private val state = State(env = emptyMap())
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
     private val user = mockk<Principal>(relaxed = true)
     private val readable = mutableSetOf<Path>()
     private val filesystemService = mockk<FilesystemService>(relaxed = true)
@@ -65,10 +66,7 @@ class FileContentServiceTest {
     @BeforeEach
     fun setup() {
         readable.clear()
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
-            Result.ok(invocation.args[0] as FilePath)
-        }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers {
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers {
             Result.ok(invocation.args[0] as FilePath)
         }
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } answers {
@@ -441,20 +439,7 @@ class FileContentServiceTest {
     }
 
     private fun mockShareResolve(shareRoot: Path) {
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
-            val path = invocation.args[0] as FilePath
-            val token = invocation.args[1] as String?
-            if (token == null) {
-                Result.ok(path)
-            } else {
-                resolveSharedFilePath(
-                    relativePath = path,
-                    shareRoot = FilePath.ofAlreadyNormalized(shareRoot),
-                    followSymlinks = state.app.followSymlinks,
-                )
-            }
-        }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers {
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers {
             val path = invocation.args[0] as FilePath
             val token = invocation.args[1] as String?
             if (token == null) {

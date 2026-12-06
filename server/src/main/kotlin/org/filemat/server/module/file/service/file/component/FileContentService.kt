@@ -63,7 +63,7 @@ class FileContentService(
         range: LongRange? = null,
         ignorePermissions: Boolean = false
     ): Result<InputStream> {
-        val canonicalPath = existingCanonicalPath ?: resolvePath(rawPath, state.app.followSymlinks).let { path ->
+        val canonicalPath = existingCanonicalPath ?: fileService.resolvePathFor(user, rawPath).let { path ->
             if (path.isNotSuccessful) {
                 return path.cast()
             }
@@ -350,7 +350,7 @@ class FileContentService(
 
     data class EditFileResult(val modifiedDate: Long, val size: Long)
     fun editFile(user: Principal, rawPath: FilePath, newContent: String): Result<EditFileResult> {
-        val canonicalResult = resolvePath(rawPath, state.app.followSymlinks)
+        val canonicalResult = fileService.resolvePathFor(user, rawPath)
         val canonicalPath = canonicalResult.let {
             if (it.isNotSuccessful) return canonicalResult.cast()
             it.value
@@ -443,7 +443,7 @@ class FileContentService(
         val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("A folder can't be created here."))
 
         // Get folder parent path
-        val canonicalParentResult = resolvePath(rawParentPath, state.app.followSymlinks)
+        val canonicalParentResult = fileService.resolvePathFor(user, rawParentPath)
         if (canonicalParentResult.isNotSuccessful) return canonicalParentResult.cast()
         val canonicalParent = canonicalParentResult.value
 
@@ -488,7 +488,7 @@ class FileContentService(
         val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("A file can't be created here."))
 
         // Get folder parent path
-        val canonicalParentResult = resolvePath(rawParentPath, state.app.followSymlinks)
+        val canonicalParentResult = fileService.resolvePathFor(user, rawParentPath)
         if (canonicalParentResult.isNotSuccessful) return canonicalParentResult.cast()
         val canonicalParent = canonicalParentResult.value
 

@@ -43,7 +43,7 @@ class FileContentMetadataService(
         rawPath: FilePath,
         shareToken: String?,
     ): Result<FileContentMetadata> {
-        val canonicalPath = fileService.resolvePathWithOptionalShare(rawPath, shareToken).let {
+        val canonicalPath = fileService.resolvePathWithOptionalShare(rawPath, shareToken, user = user).let {
             if (it.isNotSuccessful) return it.cast()
             it.value
         }

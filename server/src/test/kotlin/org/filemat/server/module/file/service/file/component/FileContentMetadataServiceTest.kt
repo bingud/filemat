@@ -182,10 +182,7 @@ class FileContentMetadataServiceTest {
         val denied = FilePath.of(tempDir.resolve("denied.png").toAbsolutePath().toString())
         val user = mockk<Principal>(relaxed = true)
 
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
-            Result.ok(invocation.args[0] as FilePath)
-        }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers {
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers {
             Result.ok(invocation.args[0] as FilePath)
         }
         every { fileService.isAllowedToAccessFile(any(), okPath, any()) } returns Result.ok()
@@ -218,8 +215,7 @@ class FileContentMetadataServiceTest {
         val later = tempDir.resolve("c.png").toFile()
         ImageIO.write(BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", later)
         val paths = listOf(image, video, later).map { FilePath.of(it.absolutePath) }
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers { Result.ok(invocation.args[0] as FilePath) }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers { Result.ok(invocation.args[0] as FilePath) }
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers { Result.ok(invocation.args[0] as FilePath) }
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
         every { backend.probe(any()) } throws FfmpegBusyException()
 
@@ -229,8 +225,7 @@ class FileContentMetadataServiceTest {
     }
 
     private fun mockAccess(path: FilePath) {
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } returns Result.ok(path)
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } returns Result.ok(path)
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(path)
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
     }
 

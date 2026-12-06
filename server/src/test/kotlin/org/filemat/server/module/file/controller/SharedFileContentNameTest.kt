@@ -37,7 +37,7 @@ class SharedFileContentNameTest {
     private fun sharedFile(): Path {
         val file = Files.write(tempDir.resolve("holiday clip.mp4"), ByteArray(64) { it.toByte() })
         val canonical = FilePath.ofAlreadyNormalized(file)
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } returns Result.ok(canonical)
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(canonical)
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
         every { filesystemService.getSize(any()) } returns Result.ok(64L)
         every { fileService.getFileContent(any(), any(), any(), any(), any(), any()) } answers { Result.ok(Files.newInputStream(file)) }

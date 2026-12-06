@@ -14,6 +14,7 @@ import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.junctionOrSkip
 import org.filemat.server.testutil.symlinkOrSkip
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -27,7 +28,7 @@ class FileDeletionServiceTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
     private val filesystemService = mockk<FilesystemService>(relaxed = true)
     private val user = mockk<Principal>(relaxed = true)
     private val state = State(env = emptyMap())

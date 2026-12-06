@@ -8,7 +8,6 @@ import org.filemat.server.common.model.cast
 import org.filemat.server.common.model.toResult
 import org.filemat.server.common.util.FolderSize
 import org.filemat.server.common.util.measureFolderContents
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.auth.model.Principal
 import org.filemat.server.module.file.model.*
@@ -127,7 +126,7 @@ class FileFolderEntriesService(
     }
 
     fun prepareFolderSize(user: Principal, rawPath: FilePath): Result<FilePath> {
-        val pathResult = resolvePath(rawPath, state.app.followSymlinks)
+        val pathResult = fileService.resolvePathFor(user, rawPath)
         if (pathResult.isNotSuccessful) return pathResult.cast()
         val canonicalPath = pathResult.value
         // Every user can open the Windows drive list, but counting it would walk every drive

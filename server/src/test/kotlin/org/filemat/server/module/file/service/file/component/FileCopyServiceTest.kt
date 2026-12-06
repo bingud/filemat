@@ -11,6 +11,7 @@ import org.filemat.server.module.file.service.file.FileService
 import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.directoryLinkOrSkip
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -21,7 +22,8 @@ class FileCopyServiceTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val fileService = mockk<FileService>()
+    private var followLinks = false
+    private val fileService = mockk<FileService>().resolvingPaths { followLinks }
     private val filesystemService = mockk<FilesystemService>()
     private val service = FileCopyService(fileService, filesystemService, State(env = emptyMap()))
 
@@ -47,7 +49,10 @@ class FileCopyServiceTest {
         return exposed.resolve("keys").resolve("id_rsa") to key
     }
 
-    private fun followingLinks() = FileCopyService(fileService, filesystemService, State(env = mapOf("FM_FOLLOW_SYMBOLIC_LINKS" to "true")))
+    private fun followingLinks(): FileCopyService {
+        followLinks = true
+        return FileCopyService(fileService, filesystemService, State(env = mapOf("FM_FOLLOW_SYMBOLIC_LINKS" to "true")))
+    }
 
     @Test
     fun `with links on, a file in a linked folder is checked where it really is`() {

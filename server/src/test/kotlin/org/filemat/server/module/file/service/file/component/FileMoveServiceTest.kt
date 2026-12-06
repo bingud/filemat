@@ -12,6 +12,7 @@ import org.filemat.server.module.file.service.filesystem.FilesystemService
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.assumeWindowsFeature
+import org.filemat.server.testutil.resolvingPaths
 import com.sun.jna.Native
 import com.sun.jna.platform.win32.Kernel32
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,7 +29,7 @@ class FileMoveServiceTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths()
     private val filesystemService = mockk<FilesystemService>()
     private val user = mockk<Principal>(relaxed = true)
 

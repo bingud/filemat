@@ -189,6 +189,9 @@ class FileService(
     fun getActualFilePermissions(user: Principal, canonicalPath: FilePath): Set<FilePermission>
             = fileSecurityService.getActualFilePermissions(user = user, canonicalPath = canonicalPath)
 
+    fun resolvePathFor(user: Principal?, rawPath: FilePath): Result<FilePath>
+            = fileSecurityService.resolvePathFor(user = user, rawPath = rawPath)
+
     fun hasPermissionToAccessFile(user: Principal?, canonicalPath: FilePath): Result<Unit>
             = fileSecurityService.hasPermissionToAccessFile(user = user, canonicalPath = canonicalPath)
 
@@ -240,8 +243,9 @@ class FileService(
      * outbound targets are followed only when [FileShare.followSymlinks] is true; in-tree targets still
      * require the system-wide follow-symlinks setting. Recursive walks must re-check descendants with
      * [org.filemat.server.module.sharedFile.resolveSharedDescendant].
+     * Without a share, a missing path is answered for [user] as by [resolvePathFor].
      */
-    fun resolvePathWithOptionalShare(path: FilePath, shareToken: String?, existingEntity: FilesystemEntity? = null): Result<FilePath> {
+    fun resolvePathWithOptionalShare(path: FilePath, shareToken: String?, existingEntity: FilesystemEntity? = null, user: Principal? = null): Result<FilePath> {
         if (shareToken != null) {
             val entity = existingEntity ?: entityService.getByShareToken(shareToken = shareToken).onFailure { return it.cast() }.value
             val sharePathStr = entity.path ?: return Result.notFound()
@@ -257,6 +261,6 @@ class FileService(
             return Result.ok(resolved)
         }
 
-        return resolvePath(path, state.app.followSymlinks)
+        return resolvePathFor(user, path)
     }
 }

@@ -273,9 +273,13 @@ class TusService(
         val destinationParentPath = let {
             val parent = rawPath.path.parent.toString()
 
-            resolvePath(FilePath.of(parent), state.app.followSymlinks).let { result ->
+            fileService.resolvePathFor(user, FilePath.of(parent)).let { result ->
                 if (result.notFound) {
                     response.respond(400, "The target folder does not exist.")
+                    return false
+                } else if (result.rejected) {
+                    // A missing folder the user couldn't read is refused like one that exists
+                    response.respond(400, result.error)
                     return false
                 } else if (result.isNotSuccessful) {
                     response.respond(500, "Failed to save the uploaded file.")
@@ -399,7 +403,7 @@ class TusService(
         // Resolve destination so symlinks / canonical parents match the rest of the app.
         val rawDestinationParent = getParentFromPath(rawDestinationPath)
         val filename = getFilenameFromPath(rawDestinationPath.path)
-        val destinationParent = resolvePath(rawDestinationParent, state.app.followSymlinks).let { result ->
+        val destinationParent = fileService.resolvePathFor(user, rawDestinationParent).let { result ->
             if (result.isNotSuccessful) return result.cast()
             result.value
         }

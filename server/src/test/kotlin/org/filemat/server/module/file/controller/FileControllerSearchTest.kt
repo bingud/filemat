@@ -37,12 +37,12 @@ class FileControllerSearchTest {
     @Test
     fun `search without a share link needs a signed-in user`() {
         assertEquals(401, search(user = null))
-        verify(exactly = 0) { fileService.resolvePathWithOptionalShare(any(), any(), any()) }
+        verify(exactly = 0) { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) }
     }
 
     @Test
     fun `search is rate-limited per user`() {
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } returns Result.notFound()
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.notFound()
         val user = testPrincipal()
 
         val codes = (1..31).map { search(user) }

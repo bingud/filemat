@@ -83,7 +83,7 @@ class FileController(
         }
         val path = FilePath.of(rawPath)
 
-        val resolvedPath = fileService.resolvePathWithOptionalShare(path, shareToken).let {
+        val resolvedPath = fileService.resolvePathWithOptionalShare(path, shareToken, user = user).let {
             if (it.notFound) return streamBad("This file was not found.")
             if (it.rejected) return streamBad(it.error)
             if (it.hasError) return streamInternal(it.error)
@@ -234,7 +234,7 @@ class FileController(
         if (shareToken == null && principal == null) return unauthenticated("Unauthenticated", "")
         val path = FilePath.of(rawPath)
 
-        val resolvedPath = fileService.resolvePathWithOptionalShare(path, shareToken).let {
+        val resolvedPath = fileService.resolvePathWithOptionalShare(path, shareToken, user = principal).let {
             if (it.notFound) return bad("This file was not found.")
             if (it.rejected) return bad(it.error)
             if (it.hasError) return internal(it.error)
@@ -371,7 +371,7 @@ class FileController(
         val path = FilePath.of(rawPath)
         val rawRangeHeader: String? = request.getHeader("Range")
 
-        val canonicalPath = fileService.resolvePathWithOptionalShare(path, shareToken = shareToken).let {
+        val canonicalPath = fileService.resolvePathWithOptionalShare(path, shareToken = shareToken, user = principal).let {
             if (it.notFound) return streamNotFound()
             // An expired share password login
             if (it.rejected) return streamBad(it.error, "")

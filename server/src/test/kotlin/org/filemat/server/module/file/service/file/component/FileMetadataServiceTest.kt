@@ -19,6 +19,7 @@ import org.filemat.server.module.sharedFile.resolveSharedFilePath
 import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.junctionOrSkip
 import org.filemat.server.testutil.symlinkOrSkip
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +34,7 @@ class FileMetadataServiceTest {
     lateinit var tempDir: Path
 
     private val state = State(env = emptyMap())
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
     private val filesystemService = mockk<FilesystemService>()
 
     private val service = FileMetadataService(
@@ -142,15 +143,7 @@ class FileMetadataServiceTest {
     }
 
     private fun mockShareResolve(shareRoot: Path) {
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
-            val path = invocation.args[0] as FilePath
-            resolveSharedFilePath(
-                relativePath = path,
-                shareRoot = FilePath.ofAlreadyNormalized(shareRoot),
-                followSymlinks = state.app.followSymlinks,
-            )
-        }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers {
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers {
             val path = invocation.args[0] as FilePath
             resolveSharedFilePath(
                 relativePath = path,

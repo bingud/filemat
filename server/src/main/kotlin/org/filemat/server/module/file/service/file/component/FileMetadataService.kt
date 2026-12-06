@@ -5,7 +5,6 @@ import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.model.toResult
 import org.filemat.server.common.util.localDrivePath
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.config.platform.CaseSensitivity
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.config.platform.Platform
@@ -35,7 +34,7 @@ class FileMetadataService(
      * if file is a folder, also returns entries
      */
     fun getFileOrFolderEntries(user: Principal, rawPath: FilePath, foldersOnly: Boolean = false): Result<Pair<FullFileMetadata, List<FullFileMetadata>?>> {
-        val pathResult = resolvePath(rawPath, state.app.followSymlinks)
+        val pathResult = fileService.resolvePathFor(user, rawPath)
         if (pathResult.isNotSuccessful) return pathResult.cast()
         val canonicalPath = pathResult.value
 
@@ -132,7 +131,7 @@ class FileMetadataService(
         val canonicalPath = if (isPathCanonical) {
             rawPath
         } else {
-            val pathResult = resolvePath(rawPath, state.app.followSymlinks)
+            val pathResult = fileService.resolvePathFor(user, rawPath)
             if (pathResult.isNotSuccessful) return pathResult.cast()
             pathResult.value
         }

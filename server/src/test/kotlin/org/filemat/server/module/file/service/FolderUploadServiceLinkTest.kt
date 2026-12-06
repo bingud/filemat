@@ -17,6 +17,7 @@ import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.directoryLinkOrSkip
 import org.filemat.server.testutil.testPrincipal
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -42,7 +43,7 @@ class FolderUploadServiceLinkTest {
     private lateinit var state: State
     private lateinit var service: FolderUploadService
 
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
     private val filesystemService = mockk<FilesystemService>()
     private val user = testPrincipal()
 

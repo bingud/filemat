@@ -198,15 +198,7 @@ class FileEntryListsServiceTest {
     }
 
     private fun mockShareResolve(shareRoot: Path) {
-        every { fileService.resolvePathWithOptionalShare(any(), any()) } answers {
-            val path = invocation.args[0] as FilePath
-            resolveSharedFilePath(
-                relativePath = path,
-                shareRoot = FilePath.ofAlreadyNormalized(shareRoot),
-                followSymlinks = state.app.followSymlinks,
-            )
-        }
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } answers {
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } answers {
             val path = invocation.args[0] as FilePath
             resolveSharedFilePath(
                 relativePath = path,

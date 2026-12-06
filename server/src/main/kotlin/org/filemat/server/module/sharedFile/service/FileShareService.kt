@@ -240,7 +240,7 @@ class FileShareService(
         // An empty password would make a "protected" share anyone can open
         if (rawPassword != null && rawPassword.isBlank()) return Result.reject("The share password can't be empty.")
 
-        val canonicalResult = resolvePath(rawPath, state.app.followSymlinks)
+        val canonicalResult = fileService.resolvePathFor(principal, rawPath)
         val canonicalPath = canonicalResult.let {
             if (it.isNotSuccessful) return canonicalResult.cast()
             it.value
@@ -341,7 +341,7 @@ class FileShareService(
     }
 
     fun getSharesByPath(principal: Principal, rawPath: FilePath): Result<List<FileShare>> {
-        val canonicalResult = resolvePath(rawPath, state.app.followSymlinks)
+        val canonicalResult = fileService.resolvePathFor(principal, rawPath)
         val canonicalPath = canonicalResult.let {
             if (it.isNotSuccessful) return canonicalResult.cast()
             it.value

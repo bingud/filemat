@@ -6,7 +6,6 @@ import com.github.f4b6a3.ulid.UlidCreator
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.model.toResult
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.classes.Token
 import org.filemat.server.common.util.unixNow
 import org.filemat.server.config.Props
@@ -137,7 +136,7 @@ class EntityPermissionService(
         val action = UserAction.CREATE_ENTITY_PERMISSION
         if (ignorePermissions == false && user == null || ignorePermissions == true && userId == null) return Result.reject("Unauthenticated")
 
-        val canonicalPath = existingCanonicalPath ?: resolvePath(rawPath, state.app.followSymlinks).let { result ->
+        val canonicalPath = existingCanonicalPath ?: fileService.resolvePathFor(user, rawPath).let { result ->
             if (result.isNotSuccessful) return result.cast()
             result.value
         }
@@ -288,8 +287,10 @@ class EntityPermissionService(
      * Returns list of permissions for an entity along with affected usernames
      */
     fun getEntityPermissions(user: Principal, rawPath: FilePath): Result<EntityPermissionMeta> {
-        val resolveResult = resolvePath(rawPath, state.app.followSymlinks)
+        val resolveResult = fileService.resolvePathFor(user, rawPath)
         val canonicalPath = resolveResult.let {
+            // A missing path the user couldn't read is refused like a file there would be
+            if (it.rejected) return it.cast()
             if (it.isNotSuccessful) return Result.notFound()
             it.value
         }

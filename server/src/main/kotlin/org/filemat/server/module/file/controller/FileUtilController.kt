@@ -75,7 +75,7 @@ class FileUtilController(
         val targetSize = rawSize?.toIntOrNull()?.coerceIn(1, ThumbnailService.MAX_THUMBNAIL_SIZE) ?: 100
         val ignorePermissions = shareToken != null
 
-        val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken)
+        val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken, user = principal)
         val canonicalPath = canonicalPathResult.let {
             if (it.notFound) return streamBad("This file was not found.", "")
             if (it.rejected) return streamBad(it.error, "")
@@ -180,7 +180,7 @@ class FileUtilController(
         val path = FilePath.of(rawPath)
         val targetSize = rawSize?.toIntOrNull()?.coerceIn(1, ThumbnailService.MAX_THUMBNAIL_SIZE) ?: 100
 
-        val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken)
+        val canonicalPathResult = fileService.resolvePathWithOptionalShare(path, shareToken, user = principal)
         val canonicalPath = canonicalPathResult.let {
             if (it.notFound) return streamBad("This file was not found.", "")
             if (it.rejected) return streamBad(it.error, "")

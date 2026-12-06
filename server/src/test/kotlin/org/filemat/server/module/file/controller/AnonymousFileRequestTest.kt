@@ -49,7 +49,7 @@ class AnonymousFileRequestTest {
         )
 
         assertEquals(listOf(401, 401, 401, 401, 401), codes)
-        verify(exactly = 0) { fileService.resolvePathWithOptionalShare(any(), any(), any()) }
+        verify(exactly = 0) { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) }
         verify(exactly = 0) { fileService.getContentMetadata(any(), any(), any()) }
         verify(exactly = 0) { filesystemService.getSize(any()) }
     }

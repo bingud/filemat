@@ -25,6 +25,7 @@ import org.filemat.server.testutil.assertError
 import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.principalWith
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -45,7 +46,7 @@ class EntityPermissionServiceTest {
     private val state = State(env = emptyMap())
     private val permissionRepository = mockk<PermissionRepository>(relaxed = true)
     private val entityService = mockk<EntityService>()
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
 
     private val service = EntityPermissionService(
         permissionRepository = permissionRepository,

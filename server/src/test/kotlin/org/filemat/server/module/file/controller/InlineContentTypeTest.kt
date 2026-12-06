@@ -35,7 +35,7 @@ class InlineContentTypeTest {
 
     private fun serve(name: String, content: String, download: String? = null, range: String? = null): Pair<String?, String?> {
         val file = Files.writeString(tempDir.resolve(name), content)
-        every { fileService.resolvePathWithOptionalShare(any(), any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(file))
+        every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(file))
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
         every { filesystemService.getSize(any()) } returns Result.ok(Files.size(file))
         every { fileService.getFileContent(any(), any(), any(), any(), any(), any()) } answers { Result.ok(Files.newInputStream(file)) }

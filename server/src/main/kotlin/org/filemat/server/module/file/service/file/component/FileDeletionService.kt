@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.State
 import org.filemat.server.common.model.cast
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.withRealNames
 import org.filemat.server.config.platform.LinkInspector
 import org.filemat.server.config.platform.PathPolicy
@@ -29,7 +28,7 @@ class FileDeletionService(
         if (!rawPath.path.isAbsolute) return Result.notFound()
 
         // The folder is resolved first, so a link inside a linked folder is checked where it really is
-        val parent = resolvePath(FilePath.ofAlreadyNormalized(rawParent), state.app.followSymlinks).let { parentResult ->
+        val parent = fileService.resolvePathFor(user, FilePath.ofAlreadyNormalized(rawParent)).let { parentResult ->
             if (parentResult.isNotSuccessful) return parentResult.cast()
             parentResult.value
         }
@@ -41,7 +40,7 @@ class FileDeletionService(
         val canonicalPath = if (LinkInspector.kindOf(pathInParent.path) == LinkInspector.Kind.LINK) {
             withRealNames(pathInParent)
         } else {
-            resolvePath(rawPath, state.app.followSymlinks).let { canonicalResult ->
+            fileService.resolvePathFor(user, rawPath).let { canonicalResult ->
                 if (canonicalResult.isNotSuccessful) return canonicalResult.cast()
                 canonicalResult.value
             }

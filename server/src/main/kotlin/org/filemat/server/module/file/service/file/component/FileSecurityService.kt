@@ -4,6 +4,7 @@ import com.github.f4b6a3.ulid.Ulid
 import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
+import org.filemat.server.common.util.resolvePath
 import org.filemat.server.config.Props
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.config.platform.Platform
@@ -21,6 +22,8 @@ import org.filemat.server.module.permission.model.SystemPermission
 import org.filemat.server.module.permission.service.EntityPermissionService
 import org.filemat.server.module.user.model.UserAction
 import org.springframework.stereotype.Service
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 
@@ -57,6 +60,37 @@ class FileSecurityService(private val fileVisibilityService: FileVisibilityServi
         }
 
         return Result.ok()
+    }
+
+    /**
+     * Resolves a path a user asked for.
+     * A missing path is refused like a file there would be, where the user couldn't read it, so the answer doesn't
+     * tell which names exist in folders they can't read. A missing path is only "not found" where they could read it.
+     */
+    fun resolvePathFor(user: Principal?, rawPath: FilePath): Result<FilePath> {
+        val result = resolvePath(rawPath, state.app.followSymlinks)
+        if (!result.notFound || user == null) return result
+        return refusalOfMissingPath(user, rawPath) ?: result
+    }
+
+    /**
+     * How a file at a missing path would be refused to [user], or null when they could read it.
+     * A file that doesn't exist takes the permissions of the closest folder that does.
+     */
+    private fun refusalOfMissingPath(user: Principal, rawPath: FilePath): Result<FilePath>? {
+        // Null where a file there wouldn't be served either, like a network path or a link that isn't followed
+        val missingPath = resolvePath(rawPath, state.app.followSymlinks, allowNonExistent = true).valueOrNull ?: return null
+        if (PathPolicy.isVirtualRoot(missingPath.path)) return null
+
+        isPathAllowed(missingPath).let { if (it.isNotSuccessful) return it.cast() }
+
+        var existing = missingPath.path.parent
+        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.parent
+        if (existing == null) return null
+
+        val access = isAllowedToAccessFile(user, FilePath.ofAlreadyNormalized(existing))
+        // An error says nothing about the missing file
+        return if (access.isNotSuccessful && !access.hasError) access.cast() else null
     }
 
     fun hasPermissionToAccessFile(user: Principal?, canonicalPath: FilePath): Result<Unit> {

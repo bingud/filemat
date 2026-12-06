@@ -30,6 +30,7 @@ import org.filemat.server.testutil.assertSuccess
 import org.filemat.server.testutil.directoryLinkOrSkip
 import org.filemat.server.testutil.principalWith
 import org.filemat.server.testutil.testPrincipal
+import org.filemat.server.testutil.resolvingPaths
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -54,7 +55,7 @@ class FileShareServiceTest {
     private val state = State(env = emptyMap())
     private val repository = mockk<FileShareRepository>(relaxed = true)
     private val entityService = mockk<EntityService>()
-    private val fileService = mockk<FileService>()
+    private val fileService = mockk<FileService>().resolvingPaths { state.app.followSymlinks }
     private val passwordEncoder = mockk<PasswordEncoder>()
     private val authService = mockk<AuthService>()
 

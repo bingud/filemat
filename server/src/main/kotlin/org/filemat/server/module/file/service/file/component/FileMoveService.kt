@@ -4,7 +4,6 @@ import org.filemat.server.common.model.Result
 import org.filemat.server.common.State
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.util.isCaseOnlyRename
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.withRealNames
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.auth.model.Principal
@@ -27,7 +26,7 @@ class FileMoveService(
         // Resolve the target path
         val rawParent = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("Cannot move root folder."))
 
-        val sourceParent = resolvePath(rawParent, state.app.followSymlinks)
+        val sourceParent = fileService.resolvePathFor(user, rawParent)
             .let { canonicalResult ->
                 if (canonicalResult.isNotSuccessful) return canonicalResult.cast()
                 canonicalResult.value
@@ -43,7 +42,7 @@ class FileMoveService(
         val rawDestinationParentPath = FilePath.ofAlreadyNormalized(rawDestinationPath.path.parent ?: return Result.reject("A file can't be moved here."))
 
         // Resolve the target path
-        val destinationParentPath = resolvePath(rawDestinationParentPath, state.app.followSymlinks)
+        val destinationParentPath = fileService.resolvePathFor(user, rawDestinationParentPath)
             .let { destinationParentPathResult ->
                 if (destinationParentPathResult.isNotSuccessful) return destinationParentPathResult.cast()
                 destinationParentPathResult.value
@@ -83,7 +82,7 @@ class FileMoveService(
      * @return The moved paths as they were given, and why the others were not moved
      */
     fun moveMultipleFiles(user: Principal, rawPaths: List<FilePath>, rawNewParentPath: FilePath): Result<MoveFilesResult> {
-        val canonicalResult = resolvePath(rawNewParentPath, state.app.followSymlinks)
+        val canonicalResult = fileService.resolvePathFor(user, rawNewParentPath)
         if (canonicalResult.isNotSuccessful) return canonicalResult.cast()
         val newParentPath = canonicalResult.value
 

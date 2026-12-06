@@ -17,7 +17,6 @@ import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.util.FolderSize
 import org.filemat.server.common.util.JsonNonNull
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.controller.AController
 import org.filemat.server.common.util.controller.ErrorResponse
 import org.filemat.server.common.util.getPrincipal
@@ -75,7 +74,7 @@ class FolderController(private val fileService: FileService, private val state: 
         val path = FilePath.of(rawPath)
 
         val result = let {
-            val pathResult = resolvePath(path, state.app.followSymlinks)
+            val pathResult = fileService.resolvePathFor(principal, path)
             if (pathResult.isNotSuccessful) return@let pathResult.cast()
             val canonicalPath = pathResult.value
 

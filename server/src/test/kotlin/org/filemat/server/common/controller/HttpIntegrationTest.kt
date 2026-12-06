@@ -4,6 +4,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.filemat.server.config.Props
 import org.filemat.server.config.TrustedProxies
+import org.filemat.server.module.permission.model.FilePermission
 import org.filemat.server.module.user.model.UserAction
 import org.filemat.server.testutil.IntegrationTest
 import org.filemat.server.testutil.PathText
@@ -135,9 +136,9 @@ class HttpIntegrationTest : IntegrationTest() {
     }
 
     /**
-     * BUG (information leak): a logged-in user gets 404 for a missing file but 400 "You do not have permission" for an
-     * existing one in a folder they can't read, so they can test which names exist anywhere in the exposed folders.
-     * Anonymous requests are answered 401 before the path is looked at for this reason (AnonymousFileRequestTest).
+     * A missing file in a folder the user can't read is refused like an existing one, as Linux does for a folder
+     * without the search bit, so a user can't test which names exist in the exposed folders.
+     * Anonymous requests are answered 401 before the path is looked at for the same reason (AnonymousFileRequestTest).
      */
     @Test
     fun `a missing file and a file without access answer alike, so a user can't probe for names`() {
@@ -153,6 +154,17 @@ class HttpIntegrationTest : IntegrationTest() {
         assertEquals(missing.status, existing.status)
         assertEquals(missing.contentAsString, existing.contentAsString)
         assertEquals(missingList.status, existingList.status)
+        assertEquals(missingList.contentAsString, existingList.contentAsString)
+    }
+
+    @Test
+    fun `a missing file is not found where the user could read it`() {
+        val folder = newFolder("readable")
+        val user = newUser()
+        grant(folder, user.userId, FilePermission.READ)
+
+        assertEquals(404, user.client.content(folder.resolve("missing.txt")).status)
+        assertEquals(404, user.client.list(folder.resolve("missing")).status)
     }
 
     @Test

@@ -4,7 +4,6 @@ import org.filemat.server.common.State
 import org.filemat.server.common.model.Result
 import org.filemat.server.common.model.cast
 import org.filemat.server.common.util.isFileStoreMatching
-import org.filemat.server.common.util.resolvePath
 import org.filemat.server.common.util.withRealNames
 import org.filemat.server.config.platform.PathPolicy
 import org.filemat.server.module.auth.model.Principal
@@ -21,7 +20,7 @@ class FileCopyService(private val fileService: FileService, private val filesyst
 
     fun copyFile(user: Principal, rawPath: FilePath, rawDestinationPath: FilePath): Result<FullFileMetadata> {
         // Resolve the copied path. First, because it refuses a path through a link to a network folder before anything opens it.
-        val canonicalPath: FilePath = resolvePath(rawPath, state.app.followSymlinks)
+        val canonicalPath: FilePath = fileService.resolvePathFor(user, rawPath)
             .let { result: Result<FilePath> ->
                 if (result.notFound) return Result.reject("Copied file was not found.")
                 if (result.isNotSuccessful) return result.cast()
@@ -34,7 +33,7 @@ class FileCopyService(private val fileService: FileService, private val filesyst
         val rawParentDestinationPath = FilePath.ofAlreadyNormalized(rawDestinationPath.path.parent ?: return Result.reject("A file can't be copied here."))
 
         // Resolve parent of destination path
-        val canonicalParentDestinationPath: FilePath = resolvePath(rawParentDestinationPath, state.app.followSymlinks)
+        val canonicalParentDestinationPath: FilePath = fileService.resolvePathFor(user, rawParentDestinationPath)
             .let { result: Result<FilePath> ->
                 if (result.notFound) return Result.reject("Destination folder was not found.")
                 if (result.isNotSuccessful) return result.cast()
@@ -55,7 +54,7 @@ class FileCopyService(private val fileService: FileService, private val filesyst
             canonicalPath
         } else {
             val rawParent = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("Cannot copy root folder."))
-            val sourceParent = resolvePath(rawParent, state.app.followSymlinks).let { result ->
+            val sourceParent = fileService.resolvePathFor(user, rawParent).let { result ->
                 if (result.notFound) return Result.reject("Copied file was not found.")
                 if (result.isNotSuccessful) return result.cast()
                 result.value
