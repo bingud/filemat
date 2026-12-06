@@ -42,6 +42,12 @@ The default ports, 8080 (server) and 5173 (web dev server), are reserved for the
 
 While a server or web dev server the agent started itself is running, every message ends with `backend running` or `frontend running` (both lines if both are running).
 
+### Dev server protocol (HTTP or HTTPS)
+`npm run dev` asks once in the terminal how to serve (`web/devProtocol.ts`): HTTP, trusted HTTPS (mkcert installs a local certificate authority; the system asks for permission once), or untrusted HTTPS (self-signed: browser warning, no service worker). No answer in 2 minutes keeps HTTP. The answer is saved in `web/.dev-protocol` (git-ignored); `npm run dev:choose` asks again; `--mode http|trusted|untrusted` picks one for a single run. Without a terminal (agents, scripts) it never asks.
+- Agents use HTTP, or `--mode untrusted` when HTTPS itself is under test. Never `trusted`: it changes the system's trust store.
+- Behind HTTPS, the server stays on HTTP and gets `X-Forwarded-Proto: https` from Vite. Start it with `FM_TRUSTED_PROXIES=127.0.0.1,::1` so it believes that (Vite may connect over IPv6), or login cookies lack `Secure`.
+- `http://localhost` is already a secure context (service workers run). HTTPS matters for other devices (`npm run dev -- --host`) and for testing `Secure` cookies.
+
 ## Code Style & Conventions
 
 ### General

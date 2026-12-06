@@ -23,3 +23,5 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 # package-lock.json
+# Dev server protocol chosen on this machine (devProtocol.ts)
+/.dev-protocol

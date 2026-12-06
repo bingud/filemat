@@ -8,6 +8,7 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
+		"dev:choose": "vite dev --mode choose",
 		"build": "vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
@@ -25,6 +26,7 @@
 		"@tailwindcss/typography": "^0.5.19",
 		"@types/mime-types": "^2.1.4",
 		"@types/qrcode": "^1.5.5",
+		"@vitejs/plugin-basic-ssl": "^2.3.0",
 		"autoprefixer": "^10.4.22",
 		"bits-ui": "^2.11.4",
 		"clsx": "^2.1.1",
@@ -35,6 +37,7 @@
 		"tailwindcss": "^4.1.17",
 		"typescript": "^5.9.2",
 		"vite": "^7.2.4",
+		"vite-plugin-mkcert": "^2.1.0",
 		"vitest": "^3.2.4"
 	},
 	"dependencies": {
