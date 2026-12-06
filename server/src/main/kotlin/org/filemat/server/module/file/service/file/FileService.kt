@@ -73,7 +73,7 @@ class FileService(
         ignorePermissions = ignorePermissions,
     )
 
-    fun createFolder(user: Principal, rawPath: FilePath): Result<Unit>
+    fun createFolder(user: Principal, rawPath: FilePath): Result<FullFileMetadata>
             = fileContentService.createFolder(user = user, rawPath = rawPath)
 
     fun createBlankFile(user: Principal, rawPath: FilePath): Result<FullFileMetadata>

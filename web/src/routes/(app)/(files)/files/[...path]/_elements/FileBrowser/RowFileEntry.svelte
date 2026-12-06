@@ -82,7 +82,7 @@
         {/key}
 
         <div class="h-full flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap text-ellipsis">
-            <div class="!h-full !aspect-square overflow-hidden min-h-0 fill-neutral-500 stroke-neutral-500 xflex-shrink-0 flex items-center justify-center pointer-events-none">
+            <div class="!h-full !aspect-square overflow-hidden min-h-0 fill-neutral-500 stroke-neutral-500 shrink-0 flex items-center justify-center pointer-events-none">
                 {#if entry.filename}
                     <FileThumbnail {entry} {visibilityManager} size={size.pixelSize} isLarge={false}></FileThumbnail>
                 {/if}

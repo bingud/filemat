@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+const handleExceptionMock = vi.hoisted(() => vi.fn())
+vi.mock(`$lib/code/util/codeUtil.svelte`, () => ({ handleException: handleExceptionMock }))
+
 import { AUTO_ZIP_SECONDS, DownloadChooser, type DownloadChoice } from "./downloadChooser.svelte"
 
 const folder = { name: `Downloads` } as FileSystemDirectoryHandle
@@ -19,7 +22,10 @@ async function waitOutCountdown() {
 
 describe(`DownloadChooser`, () => {
     beforeEach(() => vi.useFakeTimers())
-    afterEach(() => vi.useRealTimers())
+    afterEach(() => {
+        vi.useRealTimers()
+        handleExceptionMock.mockClear()
+    })
 
     it(`downloads a ZIP when Zip is clicked`, async () => {
         const { chooser, state } = openChooser(async () => folder)
@@ -61,6 +67,8 @@ describe(`DownloadChooser`, () => {
         expect(state.choice).toBeNull()
         // Still open, to pick again or choose Zip
         expect(chooser.isOpen).toBe(true)
+        expect(chooser.countdownRunning).toBe(false)
+        expect(handleExceptionMock).not.toHaveBeenCalled()
     })
 
     it(`does not start a ZIP by itself when the browser refuses the picked folder`, async () => {
@@ -70,6 +78,9 @@ describe(`DownloadChooser`, () => {
         await waitOutCountdown()
 
         expect(state.choice?.kind).not.toBe(`zip`)
+        expect(chooser.isOpen).toBe(true)
+        // Says why, unlike closing the picker
+        expect(handleExceptionMock).toHaveBeenCalledOnce()
     })
 
     it(`still downloads a ZIP when Zip is clicked after the picker was closed`, async () => {

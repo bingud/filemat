@@ -221,7 +221,13 @@ class SelectedEntryStateClass {
         const value = metaList[0]
         return value
     })
-    isCurrentFolderSelected = $derived(this.activeMetaList.length === 0 && filesState.data.folderMeta)
+    /** Nothing selected, or the open folder itself (its breadcrumb's Details) */
+    isCurrentFolderSelected = $derived(
+        filesState.data.folderMeta != null && (
+            this.activeMetaList.length === 0
+            || (this.activeMetaList.length === 1 && this.activeMetaList[0].path === filesState.data.folderMeta.path)
+        )
+    )
 
     hasMultiple = $derived(filesState.isSearchOpen ? (this.searchList.length > 1) : (this.list.length > 1))
     hasSelected = $derived(filesState.isSearchOpen ? (this.searchList.length > 0) : (this.list.length > 0))

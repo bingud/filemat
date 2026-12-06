@@ -22,7 +22,6 @@ import org.filemat.server.module.log.service.LogService
 import org.springframework.transaction.TransactionStatus
 import java.io.InputStream
 import java.net.URI
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.*
 import java.security.MessageDigest
@@ -654,11 +653,6 @@ inline fun <reified T : Enum<T>> parseEnumList(str: String?): List<T> {
     str ?: return emptyList()
     val names = Json.decodeFromString<List<String>>(str)
     return names.map { enumValueOf<T>(it) }
-}
-
-fun encodePathSegment(input: String): String {
-    return URLEncoder.encode(input, StandardCharsets.UTF_8.toString())
-        .replace("+", "%20")
 }
 
 fun md5hash(str: String): String {

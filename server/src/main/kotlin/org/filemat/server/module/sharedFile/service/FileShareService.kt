@@ -214,11 +214,7 @@ class FileShareService(
         /** Characters a URL never encodes, the ones the web lets users type: the ID reads the same in the link and decoded from it */
         private val prefixCharacters = Regex("[A-Za-z0-9._~-]+")
 
-        /**
-         * A new share ID: random, with the readable [prefix] the user typed in front, if any.
-         * Without a password the ID is what opens the share, so a word alone (`photos`) would be guessable.
-         * The prefix is stored as typed. An encoded one (`a%7Eb`) would never match the share page, which gets the link's path decoded.
-         */
+        /** New share ID: the typed name (if any), stored as typed, plus a random part so the link can't be guessed. */
         fun newShareId(prefix: String?): Result<String> {
             val trimmed = prefix?.trim().orEmpty()
             if (trimmed.length > maxPrefixLength) return Result.reject("The link name can be $maxPrefixLength characters at most.")

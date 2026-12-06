@@ -35,6 +35,13 @@ Working Directory: `./web`
 - **Unit Tests**: `npm test` (Vitest, `*.test.ts` next to the code)
 - **Watch Checks**: `npm run check:watch`
 
+### Running the app yourself (agents)
+The default ports, 8080 (server) and 5173 (web dev server), are reserved for the user's own runtime. When an agent starts the app, it uses other ports:
+- **Server**: port 8090, via `SERVER_PORT`. Also set `FM_DATA_DIR` to a temporary folder, so the user's data folder is never touched. On Windows: `$env:SERVER_PORT = "8090"; $env:FM_DATA_DIR = "$env:TEMP\fm-agent\data"; .\gradlew.bat bootRun -PskipWeb`
+- **Web**: port 5174, with its API proxy pointed at that server: `FM_DEV_BACKEND=http://localhost:8090 npm run dev -- --port 5174 --strictPort`
+
+While a server or web dev server the agent started itself is running, every message ends with `backend running` or `frontend running` (both lines if both are running).
+
 ## Code Style & Conventions
 
 ### General

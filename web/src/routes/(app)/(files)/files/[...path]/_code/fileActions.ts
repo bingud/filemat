@@ -1,8 +1,7 @@
-import { filePermissionMeta } from "$lib/code/data/permissions";
 import { moveMultipleFiles, moveFile, deleteFiles, deleteWarning, downloadFilesAsZip, downloadFiles, downloadFilesAsFolder, supportsDirectoryPicker } from "$lib/code/module/files/files"
 import { filesState } from "$lib/code/stateObjects/filesState.svelte";
 import { confirmDialogState, downloadChooserState, folderSelectorState } from "$lib/code/stateObjects/subState/utilStates.svelte";
-import { arrayRemove, formData, handleErr, handleException, isFolder, keysOf, parseJson, safeFetch, unixNowMillis, valuesOf } from "$lib/code/util/codeUtil.svelte"
+import { arrayRemove, formData, handleErr, handleException, isFolder, parseJson, safeFetch, valuesOf } from "$lib/code/util/codeUtil.svelte"
 import { toast } from "@jill64/svelte-toast";
 import { textFileViewerState } from "./textFileViewerState.svelte";
 import { getContentUrl } from "$lib/code/util/stateUtils";
@@ -147,7 +146,8 @@ export async function handleNewFolder() {
         return
     }
 
-    const targetPath = childPath(filesState.path, folderName)
+    const parentPath = filesState.path
+    const targetPath = childPath(parentPath, folderName)
 
     const response = await safeFetch('/api/v1/folder/create', {
         method: 'POST',
@@ -179,18 +179,13 @@ export async function handleNewFolder() {
         return
     }
 
-    filesState.data.entries?.push({
-        path: targetPath,
-        filename: folderName,
-        modifiedDate: unixNowMillis(),
-        createdDate: unixNowMillis(),
-        fileType: "FOLDER",
-        size: 0,
-        permissions: keysOf(filePermissionMeta),
-        isExecutable: true,
-        isWritable: true,
-        isSymlink: false,
-    })
+    // The user may have left the folder while it was being created
+    if (filesState.path !== parentPath) return
+
+    // The server's metadata: the user's real permissions on the folder, and whether it's saved
+    // Listed under the path the user sees, which may differ from the server's resolved one under a linked folder
+    const folderMeta: FullFileMetadata = { ...(json as FullFileMetadata), path: targetPath, filename: folderName, isSymlink: false }
+    filesState.data.entries?.push(folderMeta)
 }
 
 

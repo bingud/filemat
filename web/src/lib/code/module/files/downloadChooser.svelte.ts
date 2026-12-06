@@ -1,3 +1,5 @@
+import { handleException } from "$lib/code/util/codeUtil.svelte"
+
 export type DownloadChoice =
     | { kind: `cancel` }
     | { kind: `zip` }
@@ -19,6 +21,8 @@ function browserDirectoryPicker(): DirectoryPicker | null {
 export class DownloadChooser {
     isOpen = $state(false)
     remainingSeconds = $state(AUTO_ZIP_SECONDS)
+    /** Whether a ZIP will start by itself; stops once Files is clicked */
+    countdownRunning = $state(false)
 
     private resolvePromise: ((value: DownloadChoice) => void) | null = null
     private timerId: ReturnType<typeof setInterval> | null = null
@@ -64,11 +68,10 @@ export class DownloadChooser {
         try {
             const handle = await picker({ mode: `readwrite` })
             this.finish({ kind: `folder`, handle })
-        } catch {
-            // Picker dismissed — keep the chooser open and restart the auto-zip timer.
-            if (this.isOpen && this.resolvePromise) {
-                this.startTimer()
-            }
+        } catch (e) {
+            // The chooser stays open without the countdown: after Files, a ZIP starts only when Zip is clicked
+            if (e instanceof DOMException && e.name === `AbortError`) return
+            handleException(`Failed to open the folder picker.`, `Could not use that folder. Pick another one, or download a ZIP.`, e)
         }
     }
 
@@ -79,6 +82,7 @@ export class DownloadChooser {
 
     private startTimer() {
         this.clearTimer()
+        this.countdownRunning = true
         this.deadlineMs = Date.now() + AUTO_ZIP_SECONDS * 1000
         this.remainingSeconds = AUTO_ZIP_SECONDS
         this.timerId = setInterval(() => {
@@ -91,6 +95,7 @@ export class DownloadChooser {
     }
 
     private clearTimer() {
+        this.countdownRunning = false
         if (this.timerId !== null) {
             clearInterval(this.timerId)
             this.timerId = null

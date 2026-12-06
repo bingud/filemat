@@ -439,7 +439,7 @@ class FileContentService(
         while (buffer.hasRemaining()) at += channel.write(buffer, at)
     }
 
-    fun createFolder(user: Principal, rawPath: FilePath): Result<Unit> {
+    fun createFolder(user: Principal, rawPath: FilePath): Result<FullFileMetadata> {
         val rawParentPath = FilePath.ofAlreadyNormalized(rawPath.path.parent ?: return Result.reject("A folder can't be created here."))
 
         // Get folder parent path
@@ -478,7 +478,14 @@ class FileContentService(
                 if (it.isNotSuccessful) return it.cast()
             }
 
-            return Result.ok()
+            // The new folder as the user sees it: their permissions on it, and whether it's saved
+            val newMeta = fileService.getFullMetadata(user, canonicalPath, canonicalPath).let {
+                if (it.hasError) return Result.error("Folder was created, but failed to load its metadata: ${it.error}")
+                if (it.isNotSuccessful) return Result.reject(it.errorOrNull ?: "Folder was created, but failed to load its metadata.")
+                it.value
+            }
+
+            return Result.ok(newMeta)
         } finally {
             lock.unlock()
         }

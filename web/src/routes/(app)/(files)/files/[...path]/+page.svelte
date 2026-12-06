@@ -191,7 +191,9 @@
                     // Opened a folder: remember it under its parent for restore-on-up
                     filesState.selectedEntries.saveSelectedState(filesState.data.folderMeta.path, true)
                 }
-                recoverScrollPosition()
+                // An open file has no scroll position of its own: the folder list under the viewer keeps its place,
+                // so closing the file returns to where the list was
+                if (!filesState.data.fileMeta) recoverScrollPosition()
             })
 
             // Only poll folder listings, not while jumping between child files

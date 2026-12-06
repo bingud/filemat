@@ -61,7 +61,7 @@ class FolderController(private val fileService: FileService, private val state: 
         if (result.notFound) return notFound()
         if (result.hasError) return internal(result.error, "")
 
-        return ok("ok")
+        return ok(JsonNonNull.encodeToString(result.value))
     }
 
 

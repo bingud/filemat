@@ -142,7 +142,8 @@ describe(`handleNewFolder`, () => {
         safeFetchMock.mockResolvedValue({
             failed: false,
             code: { notFound: false, failed: false, serverDown: false },
-            json: () => ({}),
+            // The server answers with the folder's metadata
+            json: () => ({ path: `/home/New folder`, fileType: `FOLDER`, size: 0, modifiedDate: 1, createdDate: 1, permissions: [`READ`], isSaved: false }),
         })
         fakeFilesState.path = `/home`
         fakeFilesState.data.entries = []

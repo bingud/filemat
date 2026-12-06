@@ -56,7 +56,8 @@
 
 
 <!-- Breadcrumbs -->
-<div class="w-full flex items-center h-[2rem] max-h-full overflow-hidden">
+<!-- Inline-size containment: a long folder name is cut short here instead of widening the whole page to fit it -->
+<div class="w-full min-w-0 [contain:inline-size] flex items-center h-[2rem] max-h-full overflow-hidden">
     {#if filesState.path === "/" || filesState.meta.type === "accessible"}
         <button 
             title={topLevelButtonText}
@@ -116,9 +117,9 @@
             </div>
         {/if}
         
-        <div class="h-full flex items-center">
+        <div class="h-full min-w-0 flex items-center">
             {#each breadcrumbState.visible as segment, index}
-                <div class="flex items-center h-full ">
+                <div class="flex items-center h-full min-w-0">
                     {#if index !== 0 || !hiddenEmpty}
                         <div class="h-full flex items-center justify-center shrink-0">
                             <ChevronRightIcon class="h-[0.6rem]" />

@@ -12,7 +12,9 @@
     bind:isOpen={downloadChooserState.isOpen}
     onOpenChange={(open) => { if (!open) downloadChooserState.onClosed() }}
     title="Choose download method"
-    description={`ZIP download will start in ${downloadChooserState.remainingSeconds}s.`}
+    description={downloadChooserState.countdownRunning
+        ? `ZIP download will start in ${downloadChooserState.remainingSeconds}s.`
+        : `Pick a folder to save the files to, or download a ZIP.`}
     class="w-[30rem]!"
 >
     <div class="flex justify-end gap-2 flex-wrap">
