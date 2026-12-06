@@ -3,6 +3,7 @@ package org.filemat.server.config.filter
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.filemat.server.common.util.controller.ErrorResponse
 import org.filemat.server.common.util.getAuthToken
 import org.filemat.server.config.CorsOriginRegistry
 import org.filemat.server.config.auth.corsOpenPaths
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import java.util.concurrent.ConcurrentHashMap
 
 
 /**
@@ -42,6 +44,7 @@ class CorsFilter(
                     } else {
                         HttpServletResponse.SC_UNAUTHORIZED
                     }
+                    explainUntrustedProxy(request, response, origin)
                     return
                 }
                 applyCredentialedCors(response, origin)
@@ -56,6 +59,7 @@ class CorsFilter(
             } else if (!CorsOriginRegistry.allows(null, origin)) {
                 if (route != "/v1/auth/content-session") {
                     response.status = HttpServletResponse.SC_FORBIDDEN
+                    explainUntrustedProxy(request, response, origin)
                     return
                 }
                 // No content cookie yet. The page reads 401 and then requests a ticket.
@@ -76,6 +80,27 @@ class CorsFilter(
         }
 
         filterChain.doFilter(request, response)
+    }
+
+    /** Proxy addresses already named in the log, so each is reported once */
+    private val reportedProxies = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * When the page is refused only because an untrusted proxy serves it over HTTPS, says so: in the response, which the web shows,
+     * and once per proxy address in the server log, which names the address to trust. The response doesn't name it.
+     */
+    private fun explainUntrustedProxy(request: HttpServletRequest, response: HttpServletResponse, origin: String) {
+        if (!CorsOriginRegistry.isSameOriginBehindUntrustedProxy(request, origin)) return
+        response.contentType = "application/json"
+        response.characterEncoding = "UTF-8"
+        response.writer.write(ErrorResponse(untrustedProxyMessage, untrustedProxyError).serialize())
+
+        val address = request.remoteAddr ?: return
+        if (reportedProxies.size < MAX_REPORTED_PROXIES && reportedProxies.add(address)) {
+            println()
+            println("WARNING: A proxy at $address serves Filemat over HTTPS, but it isn't trusted, so pages loaded through it are refused. Add $address to FM_TRUSTED_PROXIES and restart Filemat.")
+            println()
+        }
     }
 
     /** `requestURI` has no query string. Context path is stripped only when one was configured. */
@@ -118,6 +143,12 @@ class CorsFilter(
         response.setHeader("Vary", "Origin")
     }
 }
+
+/** Error code the web recognizes for [CorsFilter]'s untrusted proxy explanation */
+const val untrustedProxyError = "untrusted-proxy"
+private const val untrustedProxyMessage = "Filemat is reached through a proxy (HTTPS) that it doesn't trust, so this page is refused. " +
+    "Add the proxy's address to FM_TRUSTED_PROXIES and restart Filemat. The server log names the address."
+private const val MAX_REPORTED_PROXIES = 20
 
 private fun normalizeContextPath(raw: String): String {
     val value = raw.trim().trimEnd('/')

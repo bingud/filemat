@@ -112,6 +112,7 @@ export async function safeFetch(
         if (!ignoreBody) {
             response.content = await response.text()
             response.json = () => { return parseJson(response.content) }
+            if (response.status === 401 || response.status === 403) reportUntrustedProxy(response.json())
         }
 
         if (
@@ -132,6 +133,19 @@ export async function safeFetch(
         console.log(e)
         return { failed: true, exception: e } as any as SafeFetchResult
     }
+}
+
+let untrustedProxyReported = false
+
+/**
+ * The server refused this page because a proxy serving it over HTTPS isn't in `FM_TRUSTED_PROXIES`.
+ * Any request can be the first to hit it, so whichever does shows how to fix it, once per page load.
+ */
+function reportUntrustedProxy(json: any) {
+    if (untrustedProxyReported || json?.error !== `untrusted-proxy` || typeof json.message !== `string`) return
+    untrustedProxyReported = true
+    console.error(json.message)
+    toast.error(json.message)
 }
 
 /**

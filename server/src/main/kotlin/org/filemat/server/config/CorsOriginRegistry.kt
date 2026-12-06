@@ -69,6 +69,20 @@ object CorsOriginRegistry {
     }
 
     /**
+     * True when [origin] differs from this request's own origin only because the request's `X-Forwarded-Proto` isn't believed:
+     * a proxy that serves HTTPS in front of Filemat (a Vite dev server, nginx) and isn't in `FM_TRUSTED_PROXIES`.
+     */
+    fun isSameOriginBehindUntrustedProxy(request: HttpServletRequest, origin: String): Boolean {
+        if (TrustedProxies.isTrusted(request.remoteAddr)) return false
+        val claimedScheme = request.getHeader("X-Forwarded-Proto")?.substringBefore(',')?.trim()?.lowercase()
+            ?.takeIf { it == "http" || it == "https" } ?: return false
+        val hostHeader = request.getHeader("Host")?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val claimedOrigin = canonicalOrigin("$claimedScheme://$hostHeader") ?: return false
+        val originValue = canonicalOrigin(origin) ?: return false
+        return originValue.equals(claimedOrigin, ignoreCase = true) && !isSameOrigin(request, origin)
+    }
+
+    /**
      * Origin used to bind content-session tickets and enroll the SPA in the CORS allowlist.
      *
      * Only a well-formed Origin header that matches this request, or an origin already

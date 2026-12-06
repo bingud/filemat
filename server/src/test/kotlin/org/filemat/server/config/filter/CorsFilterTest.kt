@@ -7,10 +7,13 @@ import jakarta.servlet.FilterChain
 import jakarta.servlet.http.Cookie
 import org.filemat.server.config.CorsOriginRegistry
 import org.filemat.server.config.Props
+import org.filemat.server.config.TrustedProxies
 import org.filemat.server.config.auth.corsOpenPaths
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockHttpServletRequest
@@ -287,5 +290,76 @@ class CorsFilterTest {
 
         assertNull(response.getHeader("Access-Control-Allow-Origin"))
         verify { chain.doFilter(any(), any()) }
+    }
+
+    /** A page at https://localhost:5173 whose proxy forwards to Filemat over HTTP, from [proxyAddress] */
+    private fun throughHttpsProxy(proxyAddress: String = "::1"): MockHttpServletRequest {
+        val request = MockHttpServletRequest("POST", "/api/v1/auth/login/initiate")
+        request.remoteAddr = proxyAddress
+        request.addHeader("Host", "localhost:5173")
+        request.addHeader("Origin", "https://localhost:5173")
+        request.addHeader("X-Forwarded-Proto", "https")
+        return request
+    }
+
+    @Test
+    fun `a page behind an untrusted HTTPS proxy is refused with an explanation`() {
+        val request = throughHttpsProxy()
+        request.setCookies(Cookie(Props.Cookies.authToken, "untrusted-proxy-token"))
+        val response = MockHttpServletResponse()
+        val chain = mockk<FilterChain>(relaxed = true)
+
+        filter.doFilter(request, response, chain)
+
+        assertEquals(401, response.status)
+        assertTrue(response.contentAsString.contains("\"error\":\"untrusted-proxy\""), response.contentAsString)
+        // The response doesn't name the proxy's address: only the server log does
+        assertFalse(response.contentAsString.contains("::1"), response.contentAsString)
+        verify(exactly = 0) { chain.doFilter(any(), any()) }
+    }
+
+    @Test
+    fun `a page behind an untrusted HTTPS proxy is explained without a cookie too`() {
+        val response = MockHttpServletResponse()
+        val chain = mockk<FilterChain>(relaxed = true)
+
+        filter.doFilter(throughHttpsProxy(), response, chain)
+
+        assertEquals(403, response.status)
+        assertTrue(response.contentAsString.contains("\"error\":\"untrusted-proxy\""), response.contentAsString)
+        verify(exactly = 0) { chain.doFilter(any(), any()) }
+    }
+
+    @Test
+    fun `a page behind a trusted HTTPS proxy is same-origin`() {
+        TrustedProxies.configure("127.0.0.1,::1")
+        try {
+            val request = throughHttpsProxy()
+            request.setCookies(Cookie(Props.Cookies.authToken, "trusted-proxy-token"))
+            val response = MockHttpServletResponse()
+            val chain = mockk<FilterChain>(relaxed = true)
+
+            filter.doFilter(request, response, chain)
+
+            assertEquals(200, response.status)
+            assertEquals("", response.contentAsString)
+            verify { chain.doFilter(any(), any()) }
+        } finally {
+            TrustedProxies.configure(null)
+        }
+    }
+
+    @Test
+    fun `another site is refused without the proxy explanation`() {
+        val request = throughHttpsProxy()
+        request.removeHeader("Origin")
+        request.addHeader("Origin", "https://evil.example")
+        val response = MockHttpServletResponse()
+        val chain = mockk<FilterChain>(relaxed = true)
+
+        filter.doFilter(request, response, chain)
+
+        assertEquals(403, response.status)
+        assertEquals("", response.contentAsString)
     }
 }
