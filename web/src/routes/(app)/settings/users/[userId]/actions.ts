@@ -224,15 +224,21 @@ export async function changeUserPassword(user: typeof state.user) {
 export async function resetUserMfa(user: typeof state.user) {
     if (!user) return
 
+    const wasRequired = user.mfaTotpRequired
     const confirmation = await confirmDialogState.show({
-        title: `Reset 2FA?`,
-        message: `Do you want to reset 2FA of user '${user.username}'?`
+        title: `Reset 2FA for this user?`,
+        message: `2FA will be disabled and this user will be logged out everywhere.`,
+        confirmText: `Reset 2FA`,
+        cancelText: `Cancel`,
     })
     if (!confirmation) return
 
     const enforceMfa = await confirmDialogState.show({
-        title: `Enforce 2FA?`,
-        message: `Should the user set up 2FA again?`
+        title: `Require 2FA for this user?`,
+        message: (wasRequired ? `2FA is currently required for this user.\n` : ``)
+            + `If 2FA is required, this user will have to re-enable 2FA at their next login. \nOtherwise, only the password will be required for login.`,
+        confirmText: wasRequired ? `Keep required` : `Require 2FA`,
+        cancelText: wasRequired ? `Stop requiring` : `Don't require`,
     })
     if (enforceMfa == null) return
 
@@ -253,7 +259,11 @@ export async function resetUserMfa(user: typeof state.user) {
         })
         return
     } else {
-        toast.success(`2FA was reset.`)
+        toast.success(
+            enforceMfa ? `2FA was reset. This user has to set it up again at their next login.`
+            : wasRequired ? `2FA was reset and is no longer required.`
+            : `2FA was reset.`
+        )
         user.mfaTotpStatus = false
         user.mfaTotpRequired = enforceMfa
     }
@@ -266,10 +276,16 @@ export async function setUserMfaRequired(user: typeof state.user, required: bool
     if (!user || state.settingMfaRequired) return
 
     const confirmation = await confirmDialogState.show({
-        title: required ? `Require 2FA?` : `Stop requiring 2FA?`,
+        title: required ? `Require 2FA for this user?` : `Stop requiring 2FA for this user?`,
         message: required
-            ? `'${user.username}' will have to set up 2FA at their next login if they don't have it, and keep it.`
-            : `'${user.username}' will be able to turn 2FA off. Their current 2FA stays on.`
+            ? (user.mfaTotpStatus
+                ? `This user already uses 2FA. They won't be able to turn it off.`
+                : `This user doesn't use 2FA yet. They will have to set it up at their next login, and won't be able to turn it off.`)
+            : (user.mfaTotpStatus
+                ? `This user's 2FA stays on, but they will be able to turn it off.`
+                : `This user doesn't use 2FA yet and won't have to set it up.`),
+        confirmText: required ? `Require 2FA` : `Stop requiring`,
+        cancelText: `Cancel`,
     })
     if (!confirmation) return
 

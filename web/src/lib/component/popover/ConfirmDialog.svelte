@@ -67,6 +67,19 @@
         confirmDialogState.isOpen = false
     }
 
+    /**
+     * Clears the texts once the dialog has finished closing, so the next dialog doesn't show them
+     */
+    function clearTexts(open: boolean) {
+        // Another dialog may have opened before this one finished closing
+        if (open || confirmDialogState.isOpen) return
+        dialogTitle = 'Confirm'
+        dialogMessage = 'Are you sure?'
+        dialogConfirmText = 'Yes'
+        dialogCancelText = 'No'
+        dialogAlternateText = null
+    }
+
     function handleClose() {
         if (confirmDialogState.isOpen) {
             if (resolvePromise) resolvePromise(false)
@@ -88,6 +101,7 @@
 <CustomDialog
     bind:isOpen={confirmDialogState.isOpen} 
     onOpenChange={handleClose}
+    onOpenChangeComplete={clearTexts}
     title={dialogTitle}
     description={dialogMessage}
     class="w-[30rem]!"

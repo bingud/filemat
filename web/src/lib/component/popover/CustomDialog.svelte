@@ -7,6 +7,7 @@
         title,
         description,
         onOpenChange,
+        onOpenChangeComplete,
         isOpen = $bindable(),
         class: classes,
     }: {
@@ -14,13 +15,17 @@
         title?: string | null,
         description?: string,
         onOpenChange?: (state: boolean) => any,
+        /**
+         * Called once the dialog has finished opening or closing (after its animation)
+         */
+        onOpenChangeComplete?: (state: boolean) => any,
         isOpen: boolean,
         class?: string
     } = $props()
 </script>
 
 
-<Dialog.Root bind:open={isOpen} onOpenChange={onOpenChange}>
+<Dialog.Root bind:open={isOpen} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
     <Dialog.Portal>
         <Dialog.Overlay
             class="fixed inset-0 z-dialog-overlay bg-black/50"
@@ -34,12 +39,12 @@
             "
         >
             {#if title}
-                <Dialog.Title class="min-w-0 text-lg font-semibold text-neutral-800 dark:text-neutral-50">
+                <Dialog.Title class="min-w-0 text-lg font-semibold text-neutral-800 dark:text-neutral-50 wrap-break-word">
                     {title}
                 </Dialog.Title>
             {/if}
             {#if description}
-                <Dialog.Description class="min-w-0 text-sm max-w-full whitespace-pre-wrap break-all">
+                <Dialog.Description class="min-w-0 text-sm max-w-full whitespace-pre-wrap wrap-break-word">
                     {description}
                 </Dialog.Description>
             {/if}

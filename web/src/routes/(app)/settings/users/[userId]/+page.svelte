@@ -28,7 +28,7 @@
     const viewableFields: record<PublicAccountProperty, string> = {
         "mfaTotpStatus": "2FA enabled",
         "userId": "User ID",
-        "mfaTotpRequired": "Enforce 2FA",
+        "mfaTotpRequired": "2FA required",
     }
 
     const viewableDateFields: record<PublicAccountProperty, string> = {
