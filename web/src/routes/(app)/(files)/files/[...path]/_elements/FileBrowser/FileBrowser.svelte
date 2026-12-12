@@ -16,7 +16,7 @@
     import { Validator } from "$lib/code/util/validation"
     import { toast } from "@jill64/svelte-toast"
     import { textFileViewerState } from "../../_code/textFileViewerState.svelte"
-    import { openEntry, selectSiblingFile, scrollSelectedEntryIntoView, handleTypeAheadKey } from "../../_code/fileBrowserUtil.svelte";
+    import { openEntry, selectSiblingFile, scrollSelectedEntryIntoView, handleTypeAheadKey, handleEscapeUnselect, selectEntryVertically } from "../../_code/fileBrowserUtil.svelte";
     import FileList from "./FileList.svelte";
     import TypeAheadChip from "./TypeAheadChip.svelte";
     import Loader from "$lib/component/Loader.svelte";
@@ -65,6 +65,7 @@
         if (filesState.metaLoading) return
 
         if (handleTypeAheadKey(event)) return
+        if (handleEscapeUnselect(event)) return
 
         // Check if Delete key was pressed
         if (event.key === 'Delete' && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -93,6 +94,8 @@
             
             if (filesState.data.fileMeta) {
                 selectSiblingFile(direction, true, true)
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                selectEntryVertically(direction)
             } else {
                 selectSiblingFile(direction)
             }

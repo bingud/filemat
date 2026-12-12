@@ -784,6 +784,56 @@ export function selectSiblingFile(direction: 'previous' | 'next', onlyFiles: boo
 }
 
 /**
+ * Grid view: moves the selection one row up or down, keeping the column.
+ * Rows view, or no selection: same as selectSiblingFile.
+ */
+export function selectEntryVertically(direction: 'previous' | 'next') {
+    const entries = filesState.isSearchOpen ? filesState.search.sortedEntries : filesState.data.sortedEntries
+    const currentPath = filesState.selectedEntries.singlePath
+    const columns = filesState.ui.fileViewType === `grid` && currentPath ? gridColumnCount(currentPath) : 1
+    if (!entries || columns <= 1 || !currentPath) return selectSiblingFile(direction)
+
+    const currentIndex = entries.findIndex(e => e.path === currentPath)
+    if (currentIndex === -1) return selectSiblingFile(direction)
+
+    let newIndex = currentIndex + (direction === `next` ? columns : -columns)
+    if (newIndex < 0) return
+    if (newIndex >= entries.length) {
+        // Down into a shorter last row goes to its last entry
+        const lastRowStart = entries.length - 1 - ((entries.length - 1) % columns)
+        if (currentIndex >= lastRowStart) return
+        newIndex = entries.length - 1
+    }
+
+    const path = entries[newIndex].path
+    filesState.selectedEntries.setSelected(path)
+    scrollSelectedEntryIntoView(path)
+}
+
+function gridColumnCount(path: string): number {
+    const grid = findEntryElement(path)?.parentElement
+    if (!grid) return 1
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(` `).filter(v => v).length
+    return Math.max(1, columns)
+}
+
+/**
+ * Escape with nothing else open or being typed in: unselects all entries
+ * @returns true if the event was consumed
+ */
+export function handleEscapeUnselect(event: KeyboardEvent): boolean {
+    if (event.key !== `Escape` || event.defaultPrevented) return false
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
+    if (filesState.data.fileMeta) return false
+    if (isTextEntryFocused()) return false
+    if (document.querySelector(`[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]`)) return false
+    if (!filesState.selectedEntries.hasSelected) return false
+
+    filesState.selectedEntries.unselectAll()
+    return true
+}
+
+/**
  * Type-ahead selection: typing selects the first entry whose filename starts with the typed text.
  * Esc / Backspace end the query and keep the selection, arrows cycle through matches while a query is active.
  * @returns true if the event was consumed
