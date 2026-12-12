@@ -325,11 +325,12 @@
     {#if filesState.metaLoading && filesState.meta.type !== "allShared"}
         <div></div>
     {:else if filesState.selectedEntries.hasMultiple}
-        {@const count = filesState.selectedEntries.list.length}
+        {@const count = filesState.selectedEntries.count}
+        {@const total = filesState.activeSortedEntries?.length ?? count}
         {@const collectiveSize = calculateFilesSize(filesState.selectedEntries.metaList)}
 
         <div class="w-full flex flex-col px-6 shrink-0 flex-none">
-            <h3 class="truncate text-lg">{count} files selected</h3>
+            <h3 class="truncate text-lg">{count}/{total} files selected</h3>
         </div>
 
         <hr class="basic-hr flex-none">

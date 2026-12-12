@@ -134,7 +134,7 @@
         while (event.shiftKey) {
             const lastSelectedPath = filesState.selectedEntries.currentList[filesState.selectedEntries.currentList.length - 1]
             if (!lastSelectedPath) break
-            const entries = (filesState.isSearchOpen ? filesState.search.sortedEntries : filesState.data.sortedEntries)?.map(v => v.path)
+            const entries = filesState.activeSortedEntries?.map(v => v.path)
             if (!entries) break
 
             const anchorIndex = entries.findIndex(v => v === lastSelectedPath)

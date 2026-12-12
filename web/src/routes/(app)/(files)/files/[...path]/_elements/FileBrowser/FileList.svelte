@@ -87,6 +87,17 @@
         }
     })
 
+    /**
+     * Header checkbox: selects every entry, or unselects all if any is selected
+     */
+    function toggleSelectAll() {
+        if (filesState.selectedEntries.hasSelected) {
+            filesState.selectedEntries.unselectAll()
+        } else if (sortedEntries?.length) {
+            filesState.selectedEntries.setSelected(sortedEntries.map(e => e.path))
+        }
+    }
+
     function closeContextMenu() {
         entryMenuButton = null
         menuEntry = null
@@ -133,18 +144,48 @@
 <div on:click|stopPropagation class="w-full h-fit overflow-x-clip">
     {#if filesState.ui.fileViewType === "rows"}
         <!-- Header row (separate grid) -->
-        <div class="file-row-grid gap-x-2 px-4 pb-2 font-medium text-neutral-700 dark:text-neutral-400">
-            <button
-                on:click={() => changeSortingMode("name")}
-                class="truncate text-left flex items-center gap-1"
-            >
-                Name
-                <span class="w-3 text-neutral-500 inline-block text-center">
-                    {#if filesState.sortingMode === "name"}
-                        {filesState.sortingDirection === "asc" ? "▲" : "▼"}
-                    {/if}
-                </span>
-            </button>
+        <div class="group file-row-grid gap-x-2 pl-2 pr-4 pb-2 font-medium text-neutral-700 dark:text-neutral-400">
+            <div class="flex items-center min-w-0">
+                <div class="flex items-center justify-center pr-1">
+                    <button
+                        type="button"
+                        on:click={toggleSelectAll}
+                        title={filesState.selectedEntries.hasSelected ? `Unselect all` : `Select all`}
+                        aria-label={filesState.selectedEntries.hasSelected ? `Unselect all` : `Select all`}
+                        class="
+                            size-5 shrink-0 rounded flex items-center justify-center bg-surface-content-button border border-neutral-400/50 dark:border-neutral-700/50 cursor-pointer
+                            {filesState.selectedEntries.hasSelected ? '' : 'opacity-0 group-hover:opacity-100'}
+                        "
+                    >
+                        {#if filesState.selectedEntries.hasSelected}
+                            <svg viewBox="0 0 16 16" fill="none" class="size-full stroke-neutral-700 dark:stroke-neutral-300" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-width="2" d="M4 8h8" />
+                            </svg>
+                        {/if}
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-2 min-w-0">
+                    <!-- Same width as the row thumbnail (row height minus its py-1), so the label starts above the filename -->
+                    <div
+                        style:width="{(filesState.ui.previewSize as RowPreviewSize).height - 0.5}rem"
+                        class="shrink-0"
+                        aria-hidden="true"
+                    ></div>
+
+                    <button
+                        on:click={() => changeSortingMode("name")}
+                        class="truncate text-left flex items-center gap-1"
+                    >
+                        Name
+                        <span class="w-3 text-neutral-500 inline-block text-center">
+                            {#if filesState.sortingMode === "name"}
+                                {filesState.sortingDirection === "asc" ? "▲" : "▼"}
+                            {/if}
+                        </span>
+                    </button>
+                </div>
+            </div>
 
             <!-- {#if filesState.isSearchOpen}
                 <span aria-hidden="true"></span>

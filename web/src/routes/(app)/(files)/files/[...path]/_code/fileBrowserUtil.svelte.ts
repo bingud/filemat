@@ -719,7 +719,7 @@ export class VisibilityManager {
 
 
 export function selectSiblingFile(direction: 'previous' | 'next', onlyFiles: boolean = false, openFile: boolean = false) {
-    const entries = (filesState.isSearchOpen ? filesState.search.sortedEntries : filesState.data.sortedEntries)!
+    const entries = filesState.activeSortedEntries!
     if (entries.length < 1) return
 
     // Prefer the open file path so viewer nav stays file-by-file even if selection was cleared
@@ -788,7 +788,7 @@ export function selectSiblingFile(direction: 'previous' | 'next', onlyFiles: boo
  * Rows view, or no selection: same as selectSiblingFile.
  */
 export function selectEntryVertically(direction: 'previous' | 'next') {
-    const entries = filesState.isSearchOpen ? filesState.search.sortedEntries : filesState.data.sortedEntries
+    const entries = filesState.activeSortedEntries
     const currentPath = filesState.selectedEntries.singlePath
     const columns = filesState.ui.fileViewType === `grid` && currentPath ? gridColumnCount(currentPath) : 1
     if (!entries || columns <= 1 || !currentPath) return selectSiblingFile(direction)

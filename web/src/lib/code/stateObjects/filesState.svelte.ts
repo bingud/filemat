@@ -76,6 +76,8 @@ class FilesState {
     ui = new FileUiStateClasss()
     search = new FileSearchStateClass()
     currentFile = new FileStateClass()
+    /** Entries of the list on screen: search results while search is open, otherwise the folder */
+    activeSortedEntries = $derived(this.isSearchOpen ? this.search.sortedEntries : this.data.sortedEntries)
 
     abortController = new AbortController()
     abort() {
@@ -320,7 +322,7 @@ class TypeAheadStateClass {
      */
     matchPaths: string[] = $derived.by(() => {
         if (!this.query) return []
-        const entries = filesState.isSearchOpen ? filesState.search.sortedEntries : filesState.data.sortedEntries
+        const entries = filesState.activeSortedEntries
         if (!entries) return []
 
         const query = this.query.toLowerCase()
