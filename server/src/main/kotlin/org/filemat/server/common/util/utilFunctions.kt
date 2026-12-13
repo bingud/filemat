@@ -645,8 +645,12 @@ fun getActualCallerPackage(): String {
     return "Unknown"
 }
 
+/** The login cookie, or on a content host one of the content-session cookies ([Props.Cookies.authTokenCookies]) */
 fun HttpServletRequest.getAuthToken(): String? {
-    return this.cookies?.find { it.name == Props.Cookies.authToken }?.value
+    val cookies = this.cookies ?: return null
+    return Props.Cookies.authTokenCookies.firstNotNullOfOrNull { name ->
+        cookies.find { it.name == name }?.value?.takeIf { it.isNotBlank() }
+    }
 }
 
 inline fun <reified T : Enum<T>> parseEnumList(str: String?): List<T> {

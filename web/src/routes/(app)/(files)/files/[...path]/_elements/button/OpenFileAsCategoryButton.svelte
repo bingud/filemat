@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { FileCategory } from "$lib/code/data/files";
     import { filesState } from "$lib/code/stateObjects/filesState.svelte";
+    import { openContentPage } from "$lib/code/state/contentSession";
+    import { isPlainLeftClick } from "$lib/code/util/codeUtil.svelte";
     import { Popover } from "$lib/component/bits-ui-wrapper";
     import ChevronDownIcon from "$lib/component/icons/ChevronDownIcon.svelte";
     import { Portal } from "bits-ui";
@@ -47,7 +49,15 @@
                     <button on:click={() => { openAsFileType("md") }} class="w-full text-start px-4 py-1 hover:bg-neutral-300 dark:hover:bg-neutral-700">Markdown</button>
                     <button on:click={() => { openAsFileType("pdf") }} class="w-full text-start px-4 py-1 hover:bg-neutral-300 dark:hover:bg-neutral-700">PDF</button>
                     {#if filesState.data.contentUrl}
-                        <a href={filesState.data.contentUrl} class="w-full text-start px-4 py-1 hover:bg-neutral-300 dark:hover:bg-neutral-700">Raw Content</a>
+                        <a
+                            href={filesState.data.contentUrl}
+                            on:click={(e) => {
+                                if (!isPlainLeftClick(e)) return
+                                e.preventDefault()
+                                void openContentPage(e.currentTarget.href)
+                            }}
+                            class="w-full text-start px-4 py-1 hover:bg-neutral-300 dark:hover:bg-neutral-700"
+                        >Raw Content</a>
                     {/if}
                 </div>
             </Popover.Content>

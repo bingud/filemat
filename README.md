@@ -33,7 +33,7 @@ Similar to other alternatives you might know: Nextcloud Files, FileBrowser.org
 - Linux with Java 21, or Docker
 - Windows 10 or 11, x64 or ARM64 (beta; the ARM64 zip is untested): the portable zip includes Java ([Windows guide](</docs/windows.md>))
 
-> To configure an alternative content server URL, your browser must allow third-party cookies.
+> An alternative content server URL must use HTTPS. It works with third-party cookies blocked, except for links opened in a new tab (Ctrl-click or middle-click) when the content URL is on another site.
 
 ## Installation
 

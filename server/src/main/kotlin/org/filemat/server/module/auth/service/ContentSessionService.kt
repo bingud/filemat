@@ -52,15 +52,17 @@ class ContentSessionService {
         return minOf(Props.ContentSession.cookieMaxAgeSeconds, authToken.remainingMaxAge())
     }
 
-    fun buildSetCookieHeader(token: String, maxAge: Long, secure: Boolean): String? {
-        if (!secure) return null
+    /**
+     * Two cookies with the same token. When third-party cookies are blocked, the browser drops the unpartitioned one
+     * and keeps the partitioned one, which is sent only while the app's site is the top-level page.
+     * Their names differ from the login cookie, which cookies on the same host with another port would replace.
+     */
+    fun buildSetCookieHeaders(token: String, maxAge: Long, secure: Boolean): List<String> {
+        if (!secure) return emptyList()
+        val attributes = "Path=/; HttpOnly; Max-Age=$maxAge; SameSite=None; Secure"
         return listOf(
-            "${Props.Cookies.authToken}=$token",
-            "Path=/",
-            "HttpOnly",
-            "Max-Age=$maxAge",
-            "SameSite=None",
-            "Secure",
-        ).joinToString("; ")
+            "${Props.Cookies.contentToken}=$token; $attributes",
+            "${Props.Cookies.contentTokenPartitioned}=$token; $attributes; Partitioned",
+        )
     }
 }

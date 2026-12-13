@@ -60,12 +60,16 @@ class AuthControllerTest {
         val matchResponse = MockHttpServletResponse()
         val matchResult = controller.contentSessionMapping(match, matchResponse, secondTicket)
         assertEquals(200, matchResult.statusCode.value())
-        val cookie = matchResponse.getHeader("Set-Cookie")!!
-        assertTrue(cookie.contains("${Props.Cookies.authToken}=${token.authToken}"))
-        assertTrue(cookie.contains("SameSite=None"))
-        assertTrue(cookie.contains("Secure"))
-        assertFalse(cookie.contains("Partitioned"))
-        assertTrue(cookie.contains("Max-Age="))
+        val cookies = matchResponse.getHeaders("Set-Cookie")
+        assertEquals(2, cookies.size)
+        assertTrue(cookies.any { it.startsWith("${Props.Cookies.contentToken}=${token.authToken};") && !it.contains("Partitioned") })
+        assertTrue(cookies.any { it.startsWith("${Props.Cookies.contentTokenPartitioned}=${token.authToken};") && it.contains("Partitioned") })
+        assertTrue(cookies.none { it.startsWith("${Props.Cookies.authToken}=") }, "The login cookie is never replaced")
+        for (cookie in cookies) {
+            assertTrue(cookie.contains("SameSite=None"))
+            assertTrue(cookie.contains("Secure"))
+            assertTrue(cookie.contains("Max-Age="))
+        }
     }
 
     @Test
@@ -92,10 +96,7 @@ class AuthControllerTest {
         val httpsResult = controller.contentSessionMapping(httpsRequest, httpsResponse, ticket)
 
         assertEquals(200, httpsResult.statusCode.value())
-        val cookie = httpsResponse.getHeader("Set-Cookie")!!
-        assertTrue(cookie.contains("SameSite=None"))
-        assertTrue(cookie.contains("Secure"))
-        assertFalse(cookie.contains("Partitioned"))
+        assertEquals(2, httpsResponse.getHeaders("Set-Cookie").size)
     }
 
     @Test
@@ -152,7 +153,94 @@ class AuthControllerTest {
         val result = controller.contentSessionMapping(request, response, null)
 
         assertEquals(200, result.statusCode.value())
-        assertTrue(response.getHeader("Set-Cookie")!!.contains("Max-Age="))
+        val cookies = response.getHeaders("Set-Cookie")
+        assertEquals(2, cookies.size)
+        assertTrue(cookies.all { it.contains("Max-Age=") })
+    }
+
+    @Test
+    fun `partitioned content cookie alone refreshes without a ticket`() {
+        every { authTokenService.getToken(token.authToken) } returns Result.ok(token)
+
+        val request = MockHttpServletRequest()
+        request.addHeader("Origin", "https://example.com")
+        request.isSecure = true
+        request.setCookies(Cookie(Props.Cookies.contentTokenPartitioned, token.authToken))
+        val response = MockHttpServletResponse()
+
+        val result = controller.contentSessionMapping(request, response, null)
+
+        assertEquals(200, result.statusCode.value())
+        assertEquals(2, response.getHeaders("Set-Cookie").size)
+    }
+
+    @Test
+    fun `content open sets the cookies and redirects to the file`() {
+        every { authTokenService.getToken(token.authToken) } returns Result.ok(token)
+        val ticket = mintTicket("https://example.com")
+
+        val response = MockHttpServletResponse()
+        val result = controller.contentOpenMapping(contentOpenRequest("https://example.com"), response, ticket, "file/content?path=%2Fa%20b.txt")
+
+        assertEquals(303, result.statusCode.value())
+        assertEquals("../file/content?path=%2Fa%20b.txt", result.headers.location.toString())
+        val cookies = response.getHeaders("Set-Cookie")
+        assertEquals(2, cookies.size)
+        assertTrue(cookies.any { it.startsWith("${Props.Cookies.contentToken}=${token.authToken};") })
+    }
+
+    @Test
+    fun `content open refuses a ticket from another origin`() {
+        every { authTokenService.getToken(token.authToken) } returns Result.ok(token)
+        val ticket = mintTicket("https://example.com")
+
+        val response = MockHttpServletResponse()
+        val result = controller.contentOpenMapping(contentOpenRequest("https://evil.example"), response, ticket, "file/content?path=x")
+
+        assertEquals(401, result.statusCode.value())
+        assertTrue(response.getHeaders("Set-Cookie").isEmpty())
+    }
+
+    @Test
+    fun `content open refuses routes outside the file API`() {
+        every { authTokenService.getToken(token.authToken) } returns Result.ok(token)
+        val ticket = mintTicket("https://example.com")
+        val bad = listOf(
+            "", "file", "file/", "/file/content", "file//content", "file/../admin/x", "file/content/..",
+            "admin/system", "//evil.example/file/content", "https://evil.example", "file/content#x",
+            "file/content?path=a b", "file/content?x=\\evil", "file/content\r\nX: y",
+        )
+
+        for (next in bad) {
+            val result = controller.contentOpenMapping(contentOpenRequest("https://example.com"), MockHttpServletResponse(), ticket, next)
+            assertEquals(400, result.statusCode.value(), next)
+        }
+
+        // A refused route doesn't use up the ticket
+        val ok = controller.contentOpenMapping(contentOpenRequest("https://example.com"), MockHttpServletResponse(), ticket, "file/image-thumbnail?size=64&path=x")
+        assertEquals(303, ok.statusCode.value())
+    }
+
+    @Test
+    fun `content open needs HTTPS`() {
+        every { authTokenService.getToken(token.authToken) } returns Result.ok(token)
+        val ticket = mintTicket("https://example.com")
+        val request = contentOpenRequest("https://example.com").apply { isSecure = false }
+
+        val result = controller.contentOpenMapping(request, MockHttpServletResponse(), ticket, "file/content?path=x")
+
+        assertEquals(400, result.statusCode.value())
+    }
+
+    private fun mintTicket(origin: String): String {
+        val mintRequest = spaRequest(origin)
+        mintRequest.setCookies(Cookie(Props.Cookies.authToken, token.authToken))
+        return controller.createContentSessionTicketMapping(mintRequest).body!!
+    }
+
+    private fun contentOpenRequest(origin: String) = MockHttpServletRequest().apply {
+        addHeader("Origin", origin)
+        isSecure = true
     }
 
     @Test

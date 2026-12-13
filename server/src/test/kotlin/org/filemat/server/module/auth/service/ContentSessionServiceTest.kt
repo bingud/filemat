@@ -8,7 +8,6 @@ import org.filemat.server.testutil.assertRejected
 import org.filemat.server.testutil.assertSuccess
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -45,14 +44,26 @@ class ContentSessionServiceTest {
     }
 
     @Test
-    fun `cookie header uses SameSite None only when secure`() {
-        val secure = service.buildSetCookieHeader("abc", 3600, true)!!
-        assertTrue(secure.contains("Secure"))
-        assertFalse(secure.contains("Partitioned"))
-        assertTrue(secure.contains("SameSite=None"))
-        assertTrue(secure.contains("${Props.Cookies.authToken}=abc"))
+    fun `secure request gets an unpartitioned and a partitioned cookie`() {
+        val (plain, partitioned) = service.buildSetCookieHeaders("abc", 3600, true)
 
-        assertNull(service.buildSetCookieHeader("abc", 3600, false))
+        assertTrue(plain.startsWith("${Props.Cookies.contentToken}=abc;"))
+        assertFalse(plain.contains("Partitioned"))
+        assertTrue(partitioned.startsWith("${Props.Cookies.contentTokenPartitioned}=abc;"))
+        assertTrue(partitioned.contains("; Partitioned"))
+        for (cookie in listOf(plain, partitioned)) {
+            assertTrue(cookie.contains("; Secure"))
+            assertTrue(cookie.contains("SameSite=None"))
+            assertTrue(cookie.contains("HttpOnly"))
+            assertTrue(cookie.contains("Path=/"))
+            assertTrue(cookie.contains("Max-Age=3600"))
+            assertFalse(cookie.contains("Domain="), "__Host- cookies have no Domain")
+        }
+    }
+
+    @Test
+    fun `no cookies without HTTPS`() {
+        assertTrue(service.buildSetCookieHeaders("abc", 3600, false).isEmpty())
     }
 
     @Test

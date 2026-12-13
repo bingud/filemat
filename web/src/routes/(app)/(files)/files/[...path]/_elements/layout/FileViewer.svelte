@@ -1,6 +1,7 @@
 <script lang="ts">
     import { isFileCategory, isTextFileCategory, type FileCategory } from "$lib/code/data/files";
-    import { getBlobContent } from "$lib/code/module/files/files";
+    import { downloadFiles, getBlobContent } from "$lib/code/module/files/files";
+    import { isPlainLeftClick } from "$lib/code/util/codeUtil.svelte";
     import { explicitEffect } from "$lib/code/util/codeUtil.svelte";
     import { uiState } from "$lib/code/stateObjects/uiState.svelte";
     import Loader from "$lib/component/Loader.svelte";
@@ -202,7 +203,16 @@
         <div class="flex flex-col items-center justify-center gap-4 w-full flex-grow">
             <p class="">This file type doesn't have a preview.</p>
             <div class="flex items-center gap-4">
-                <a download href={`${filesState.data.contentUrl}&download=true`} class="basic-button">Download</a>
+                <a
+                    download
+                    href={`${filesState.data.contentUrl}&download=true`}
+                    on:click={(e) => {
+                        if (!isPlainLeftClick(e)) return
+                        e.preventDefault()
+                        downloadFiles(e.currentTarget.href, { method: `GET` })
+                    }}
+                    class="basic-button"
+                >Download</a>
                 <OpenFileAsCategoryButton location="file-viewer" />
             </div>
         </div>

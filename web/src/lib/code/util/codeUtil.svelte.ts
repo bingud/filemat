@@ -918,3 +918,8 @@ export function calculateFilesSize(list: FileMetadata[]): number {
     }
     return bytes
 }
+
+/** A click the page may take over: primary button, no modifier keys (those open a new tab or window, or save) */
+export function isPlainLeftClick(e: MouseEvent): boolean {
+    return e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey
+}

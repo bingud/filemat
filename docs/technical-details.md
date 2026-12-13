@@ -33,6 +33,7 @@ The data folder is `FM_DATA_DIR`, or by default `/var/lib/filemat` on Linux and 
 | Auth cookie | `filemat-auth-token` |
 | Token max age | ~1 year (31,557,600 seconds) |
 | Cookie security | `HttpOnly`, `SameSite=Lax`, and `Secure` when the browser uses HTTPS (directly, or through a proxy in `FM_TRUSTED_PROXIES`) |
+| Content URL cookies | `__Host-filemat-content-token` and its partitioned copy `__Host-filemat-content-token-p`, set on the content host only (HTTPS, 1 hour, `SameSite=None`) |
 
 ## Password Hashing
 

@@ -35,6 +35,18 @@ export function credentialsForContentRead(url: string): RequestCredentials {
     return auth.authenticated === true ? `include` : `omit`
 }
 
+/** The part of [url] after the content base's `/api/v1/`, such as `file/content?path=...`. Null for any other URL. */
+export function contentApiRoute(url: string, base: string = appState.contentBaseUrl): string | null {
+    try {
+        const parsed = new URL(url, window.location.href)
+        const prefix = new URL(joinWithContentBase(base, `/api/v1/`), window.location.href)
+        if (parsed.origin !== prefix.origin || !parsed.pathname.startsWith(prefix.pathname)) return null
+        return parsed.pathname.slice(prefix.pathname.length) + parsed.search
+    } catch {
+        return null
+    }
+}
+
 export function contentBaseOrigin(): string | null {
     const base = appState.contentBaseUrl
     if (!base) return null

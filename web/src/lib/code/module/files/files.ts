@@ -40,7 +40,7 @@ import { toast } from "@jill64/svelte-toast"
 import { goto } from "$app/navigation"
 import { persistentToast_loading } from "$lib/code/util/uiUtil"
 import { getContentUrl } from "$lib/code/util/stateUtils"
-import { credentialsForContentRead, joinContentUrl } from "$lib/code/util/contentUrl"
+import { credentialsForContentRead, isCrossOriginUrl, joinContentUrl } from "$lib/code/util/contentUrl"
 import * as tus from "tus-js-client"
 
 
@@ -1701,8 +1701,10 @@ export async function cancelAllDownloads() {
 /**
  * Triggers a native browser download without buffering the body in JS.
  *
- * GET uses a same-origin anchor. POST submits a hidden form into a hidden iframe
+ * GET uses an anchor. POST submits a hidden form into a hidden iframe
  * so `Content-Disposition: attachment` streams straight to disk.
+ * A GET on a content host with another origin also loads in a hidden iframe: requests from inside the page
+ * send the host's partitioned cookie, which an anchor's request doesn't when third-party cookies are blocked.
  */
 export function downloadFiles(
     url: string,
@@ -1712,6 +1714,14 @@ export function downloadFiles(
     }
 ) {
     const method = p.method || `POST`
+
+    if (method === `GET` && isCrossOriginUrl(url)) {
+        const iframe = document.createElement(`iframe`)
+        iframe.style.display = `none`
+        iframe.src = url
+        document.body.appendChild(iframe)
+        return
+    }
 
     if (method === `GET`) {
         const a = document.createElement(`a`)

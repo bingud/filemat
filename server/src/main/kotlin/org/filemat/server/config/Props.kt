@@ -97,6 +97,14 @@ object Props {
     object Cookies {
         const val tempLoginToken = "filemat-temp-login-token"
         const val authToken = "filemat-auth-token"
+
+        /** Content host cookie. Sent in requests the app makes and when the content URL is opened directly, unless third-party cookies are blocked */
+        const val contentToken = "__Host-filemat-content-token"
+        /** Copy of [contentToken] partitioned under the app's site. Sent in requests the app makes, even with third-party cookies blocked */
+        const val contentTokenPartitioned = "__Host-filemat-content-token-p"
+
+        /** Cookies that carry an auth token, read in this order */
+        val authTokenCookies = listOf(authToken, contentToken, contentTokenPartitioned)
     }
 
     object ContentSession {

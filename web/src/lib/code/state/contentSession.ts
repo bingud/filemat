@@ -1,7 +1,7 @@
 import { formData, safeFetch } from "$lib/code/util/codeUtil.svelte"
 import { appState } from "$lib/code/stateObjects/appState.svelte"
 import { auth } from "$lib/code/stateObjects/authState.svelte"
-import { joinContentUrl, notifyServiceWorkerContentBaseUrl } from "$lib/code/util/contentUrl"
+import { contentApiRoute, isCrossOriginUrl, joinContentUrl, notifyServiceWorkerContentBaseUrl } from "$lib/code/util/contentUrl"
 
 export const CONTENT_COOKIE_MAX_AGE_MS = 60 * 60 * 1000
 const RENEW_AFTER_MS = CONTENT_COOKIE_MAX_AGE_MS / 2
@@ -73,6 +73,42 @@ async function renewContentSession(): Promise<boolean> {
     }
 
     return false
+}
+
+/**
+ * Opens a content URL as a page in this tab.
+ *
+ * Opened directly, a content host on another origin receives only its own unpartitioned cookie, which a browser
+ * blocking third-party cookies never stored. So the page posts a ticket to the host first. The host sets the cookie
+ * as a first-party cookie, then redirects to the file. Everywhere else the URL is opened as is.
+ */
+export async function openContentPage(url: string) {
+    const route = contentApiRoute(url)
+    if (!route || auth.authenticated !== true || !isCrossOriginUrl(url) || !isHttpsAbsoluteUrl(appState.contentBaseUrl)) {
+        window.location.assign(url)
+        return
+    }
+
+    const ticketResponse = await safeFetch(`/api/v1/auth/content-session-ticket`, {}, false, { skipContentAuthRetry: true })
+    if (ticketResponse.failed || ticketResponse.status !== 200) {
+        window.location.assign(url)
+        return
+    }
+
+    const form = document.createElement(`form`)
+    form.method = `POST`
+    form.action = joinContentUrl(`/api/v1/auth/content-open`)
+    form.style.display = `none`
+    for (const [name, value] of [[`ticket`, ticketResponse.content], [`next`, route]]) {
+        const input = document.createElement(`input`)
+        input.type = `hidden`
+        input.name = name
+        input.value = value
+        form.appendChild(input)
+    }
+    document.body.appendChild(form)
+    form.submit()
+    form.remove()
 }
 
 export function resetContentSessionRenewal() {
