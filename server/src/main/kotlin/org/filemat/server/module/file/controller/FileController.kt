@@ -429,7 +429,9 @@ class FileController(
             inputStream.mark(4096)
 
             // Guess the MIME type using Apache Tika
-            val type = tika.detect(inputStream)
+            // A download also goes by the name, because browsers change the saved file's extension to match the type.
+            // The bytes alone make an APK or a DOCX a ZIP. The name is only used when its type is a subtype of what the bytes show.
+            val type = (if (download) tika.detect(inputStream, filename) else tika.detect(inputStream))
                 ?: MediaType.APPLICATION_OCTET_STREAM_VALUE
 
             // Reset to the beginning after reading

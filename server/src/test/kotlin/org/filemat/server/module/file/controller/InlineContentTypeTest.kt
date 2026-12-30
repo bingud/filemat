@@ -12,8 +12,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.mock.web.MockHttpServletRequest
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * A file opened inline must not run scripts on the app's origin
@@ -33,8 +36,11 @@ class InlineContentTypeTest {
         rateLimiter = RateLimiter(),
     )
 
-    private fun serve(name: String, content: String, download: String? = null, range: String? = null): Pair<String?, String?> {
-        val file = Files.writeString(tempDir.resolve(name), content)
+    private fun serve(name: String, content: String, download: String? = null, range: String? = null): Pair<String?, String?> =
+        serve(name, content.toByteArray(), download, range)
+
+    private fun serve(name: String, content: ByteArray, download: String? = null, range: String? = null): Pair<String?, String?> {
+        val file = Files.write(tempDir.resolve(name), content)
         every { fileService.resolvePathWithOptionalShare(any(), any(), any(), any()) } returns Result.ok(FilePath.ofAlreadyNormalized(file))
         every { fileService.isAllowedToAccessFile(any(), any(), any()) } returns Result.ok()
         every { filesystemService.getSize(any()) } returns Result.ok(Files.size(file))
@@ -64,6 +70,36 @@ class InlineContentTypeTest {
     @Test
     fun `a download keeps the file's type`() {
         assertEquals("text/html", serve("page.html", page, download = "true").first)
+    }
+
+    private fun zipBytes(): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write("<manifest/>".toByteArray())
+            zip.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `a downloaded APK keeps the APK type so the browser keeps its extension`() {
+        assertEquals("application/vnd.android.package-archive", serve("app.apk", zipBytes(), download = "true").first)
+    }
+
+    @Test
+    fun `a downloaded ZIP is still a ZIP`() {
+        assertEquals("application/zip", serve("archive.zip", zipBytes(), download = "true").first)
+    }
+
+    @Test
+    fun `a download's name does not override bytes of a different type`() {
+        assertEquals("text/html", serve("invoice.pdf", page, download = "true").first)
+    }
+
+    @Test
+    fun `a file opened inline is still typed by its bytes only`() {
+        assertEquals("application/zip", serve("app.apk", zipBytes()).first)
     }
 
     @Test
