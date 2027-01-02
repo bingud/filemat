@@ -22,6 +22,7 @@
     let creatingFormOpen = $state(false)
 
     let linkInput = $state('')
+    let plainLink = $state(false)
     let maxAgeInput: number | undefined = $state()
     let maxAgeUnit: string = $state('hours')
     let maxAgeEnabled = $state(false)
@@ -43,6 +44,7 @@
     function cancelCreating() {
         creatingFormOpen = false
         linkInput = ''
+        plainLink = false
 
         maxAgeInput = undefined
         maxAgeUnit = 'hours'
@@ -82,11 +84,13 @@
     }
 
     async function createShare() {
-        // The server adds a random part to the name, so the link can't be guessed
+        // The server adds a random part to the name, so the link can't be guessed, unless it is a plain link
+        if (plainLink && !linkInput.trim()) return
         const body = formData({
             path: path,
             sharePath: linkInput,
         })
+        if (plainLink) body.append(`plain`, `true`)
 
         if (maxAgeEnabled) {
             if (!maxAgeInput || !maxAgeUnit) return
@@ -241,9 +245,12 @@
                 {:else}
                     <form class="flex flex-col w-full bg-bg rounded-lg gap-4 shrink-0 p-4">
                         <div class="flex flex-col gap-1">
-                            <label for="id-input">Link name (optional)</label>
+                            <label for="id-input">{plainLink ? `Link name` : `Link name (optional)`}</label>
                             <input use:useReplaceChars={replaceUrlChar} bind:value={linkInput} id="id-input" class="basic-input" maxlength="64">
-                            <p class="text-sm opacity-70">A random part is added to the link, so nobody can guess it.</p>
+                            <div class="flex gap-1 items-center mt-1">
+                                <input id="plain-link-input" bind:checked={plainLink} type="checkbox" class="!opacity-100">
+                                <label for="plain-link-input">Plain link (no random part)</label>
+                            </div>
                         </div>
 
                         <!-- Expiration -->
@@ -280,7 +287,7 @@
                         </div>
                         
                         <div class="flex gap-4">
-                            <button on:click={createShare} disabled={isCreating} class="basic-button !bg-surface-content-button hover:ring-2 ring-green-500">{isCreating ? 'Creating...' : 'Create'}</button>
+                            <button on:click={createShare} disabled={isCreating || (plainLink && !linkInput.trim())} class="basic-button !bg-surface-content-button hover:ring-2 ring-green-500 disabled:opacity-50 disabled:hover:ring-0">{isCreating ? 'Creating...' : 'Create'}</button>
                             <button on:click={cancelCreating} class="basic-button !bg-surface-content-button hover:ring-2 ring-red-500">Cancel</button>
                         </div>
                     </form>

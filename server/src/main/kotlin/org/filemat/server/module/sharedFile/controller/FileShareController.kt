@@ -129,12 +129,14 @@ class FileShareController(
         @RequestParam("sharePath", required = false) rawSharePath: String?,
         @RequestParam("password", required = false) rawPassword: String?,
         @RequestParam("maxAge", required = false) rawMaxAge: String?,
+        @RequestParam("plain", required = false) rawPlain: String?,
     ): ResponseEntity<String> {
         val principal = request.getPrincipal()!!
 
         val path = FilePath.of(rawPath)
-        // The typed name is only a prefix; a random part makes the link unguessable
-        val sharePath = FileShareService.newShareId(rawSharePath).let {
+        // The typed name is only a prefix; a random part makes the link unguessable, unless the sharer asks for a plain link
+        val plain = rawPlain == "true"
+        val sharePath = FileShareService.newShareId(rawSharePath, plain).let {
             if (it.isNotSuccessful) return bad(it.error)
             it.value
         }

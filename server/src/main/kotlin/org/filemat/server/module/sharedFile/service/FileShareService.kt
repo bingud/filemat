@@ -214,12 +214,19 @@ class FileShareService(
         /** Characters a URL never encodes, the ones the web lets users type: the ID reads the same in the link and decoded from it */
         private val prefixCharacters = Regex("[A-Za-z0-9._~-]+")
 
-        /** New share ID: the typed name (if any), stored as typed, plus a random part so the link can't be guessed. */
-        fun newShareId(prefix: String?): Result<String> {
+        /**
+         * New share ID: the typed name (if any), stored as typed, plus a random part so the link can't be guessed.
+         * A [plain] link is the name alone, which anyone who guesses it can open, so it needs a name.
+         */
+        fun newShareId(prefix: String?, plain: Boolean = false): Result<String> {
             val trimmed = prefix?.trim().orEmpty()
             if (trimmed.length > maxPrefixLength) return Result.reject("The link name can be $maxPrefixLength characters at most.")
             if (trimmed.isNotEmpty() && !prefixCharacters.matches(trimmed)) {
                 return Result.reject("The link name can only have letters, digits, and the characters - _ . ~")
+            }
+            if (plain) {
+                if (trimmed.isEmpty()) return Result.reject("A plain link needs a link name.")
+                return Result.ok(trimmed)
             }
             val random = StringUtils.randomString(randomIdLength)
             return Result.ok(if (trimmed.isEmpty()) random else "$trimmed-$random")

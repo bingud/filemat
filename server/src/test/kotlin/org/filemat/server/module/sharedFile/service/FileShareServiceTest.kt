@@ -282,6 +282,15 @@ class FileShareServiceTest {
         }
 
         @Test
+        fun `a plain link is the typed name alone, and needs one`() {
+            assertEquals("photos", FileShareService.newShareId(" photos ", plain = true).value)
+            assertRejected(FileShareService.newShareId(null, plain = true))
+            assertRejected(FileShareService.newShareId("  ", plain = true))
+            assertRejected(FileShareService.newShareId("my photos", plain = true))
+            assertRejected(FileShareService.newShareId("a".repeat(65), plain = true))
+        }
+
+        @Test
         fun `a name of URL-safe characters is kept as typed, so the link decodes to the ID`() {
             val name = "Az09-_.~"
             val id = FileShareService.newShareId(name).value

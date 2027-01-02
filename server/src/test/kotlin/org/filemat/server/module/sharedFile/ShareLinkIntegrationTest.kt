@@ -200,6 +200,24 @@ class ShareLinkIntegrationTest : IntegrationTest() {
         assertTrue(opens(shareId))
     }
 
+    @Test
+    fun `a plain link is the name alone, opens by it, and can't take a name in use`() {
+        val tree = Tree()
+        val sharer = sharer(tree)
+        val create = { name: String? ->
+            sharer.client.post("/api/v1/file/share/create", "path" to api(tree.shared), "sharePath" to name, "plain" to "true")
+        }
+
+        val response = create("photos")
+        assertEquals(200, response.status, response.contentAsString)
+        assertEquals("photos", response.json().jsonObject["shareId"]!!.jsonPrimitive.content)
+        assertTrue(opens("photos"))
+
+        assertEquals(400, create("photos").status)
+        assertEquals(400, create(null).status)
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM shared_files WHERE user_id = ?", Int::class.java, sharer.userId.toString()))
+    }
+
     /**
      * The web copies the link as `/share/<shareId>`, and SvelteKit hands the share page the decoded segment, which the page
      * sends back. A share ID that changes when decoded (`a%7Eb-...`, which the server once made from `a~b`) never opens.
