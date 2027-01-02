@@ -44,7 +44,9 @@ The default data folders, `/var/lib/filemat` (Linux, WSL) and `%LOCALAPPDATA%\Fi
 - Every Filemat an agent starts (bootRun, a JAR, a release, a Windows zip, a script) gets `FM_DATA_DIR` pointing to a new temporary folder. No exceptions for "quick" runs.
 - A build too old to read `FM_DATA_DIR` runs only where the default folder isn't the user's: a VM, or a private mount namespace with a temporary folder mounted over it (`unshare -rm bash -c "mount --bind <temp>/data /var/lib/filemat && ..."`). Otherwise don't run it.
 - Never set up, log in to, migrate, reset, repair or baseline (Flyway), copy over, move or delete the database in a default folder. Reading it to diagnose a problem is fine, opened read-only.
-- Remove the temporary data folder when done.
+- Remove the temporary data folder when done. The one exception is the agent's own dev instance for UI checks, which keeps `%TEMP%\fm-agent` (`/tmp/fm-agent` on Linux) between sessions so it doesn't need setting up again.
+
+**UI changes are checked by eye.** After changing anything the user sees, open it in the running agent instance and look at a screenshot before calling it done. Check every state the change adds, such as checked and unchecked, or empty and filled. `npm run check` and tests don't show layout, spacing or wording.
 
 While a server or web dev server the agent started itself is running, every message ends with `backend running` or `frontend running` (both lines if both are running).
 
